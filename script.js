@@ -24,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =====================================================
     const BANK_SLOTS = 7;            // 固定 7 個鳥籠
     const FRUITS_PER_CHAR = 4;       // 每個角色 4 顆果實
+    const MOBILE_TAB_KEY = 'fruit_mobile_tab';   // 手機分頁停在哪一頁 (只記在這台裝置)
     const SHOW_FOURTH_KEY = 'fruit_show_fourth'; // 是否顯示果實 4 (只記在這台裝置，不進存檔)
     const SEARCH_DEBOUNCE_MS = 300;  // 搜尋輸入延遲
 
@@ -199,6 +200,8 @@ document.addEventListener('DOMContentLoaded', () => {
         fourthCountStorage: $('fourthCountStorage'),
         presetCharacterSelect: $('presetCharacter'),
         uncompletedCharCount: $('uncompletedCharCount'),
+        mobileTabs: $('mobileTabs'),
+        mobileAssignCount: $('mobileAssignCount'),
         sortCharacterBy: $('sortCharacterBy'),
 
         // 存檔管理
@@ -2509,6 +2512,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (DOM.storageCharCount) DOM.storageCharCount.textContent = state.storageCharacters.length;
         if (DOM.uncompletedCharCount) DOM.uncompletedCharCount.textContent = getUncompletedCharacterCount();
+        if (DOM.mobileAssignCount) DOM.mobileAssignCount.textContent = getUncompletedCharacterCount();
         settleHistoryBase();
     }
 
@@ -2716,6 +2720,7 @@ document.addEventListener('DOMContentLoaded', () => {
             let hasAnyFruit = false;
             for (let i = 0; i < FRUITS_PER_CHAR; i++) {
                 const cell = document.createElement('td');
+                cell.setAttribute('data-label', `果實 ${i + 1}`);
                 const wrapper = document.createElement('div');
                 wrapper.style.display = 'flex';
                 wrapper.style.alignItems = 'center';
@@ -3202,6 +3207,27 @@ document.addEventListener('DOMContentLoaded', () => {
         customAlert(`已載入「${label}」到【${slotName}】。覆蓋前的資料已下載備份，也可以按「↩️ 復原」改回來。`);
     }
 
+    // 手機分頁：角色／庫存／分配一次顯示一區 (桌機版三區都顯示，由 CSS 決定)
+    function bindMobileTabs() {
+        const buttons = [...DOM.mobileTabs.querySelectorAll('button')];
+        const select = (tab) => {
+            document.body.dataset.mtab = tab;
+            buttons.forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.mtab === tab)));
+        };
+        const saved = store.get(MOBILE_TAB_KEY);
+        select(buttons.some((btn) => btn.dataset.mtab === saved) ? saved : 'assign');
+        buttons.forEach((btn) => {
+            btn.onclick = () => {
+                // 分頁列已黏在頂端時，回到新分頁的開頭
+                const top = document.querySelector('.ms-page > header').getBoundingClientRect().bottom + window.scrollY;
+                const stuck = window.scrollY > top;
+                select(btn.dataset.mtab);
+                store.set(MOBILE_TAB_KEY, btn.dataset.mtab);
+                if (stuck) window.scrollTo(0, top);
+            };
+        });
+    }
+
     function bindBackupEvents() {
         $('loadData').onclick = () => $('loadFile').click();
 
@@ -3458,6 +3484,7 @@ document.addEventListener('DOMContentLoaded', () => {
         bindSlotEvents();
         bindModalEvents();
         bindTabEvents();
+        bindMobileTabs();
         bindBackupEvents();
         bindHistoryEvents();
         bindCharacterEvents();

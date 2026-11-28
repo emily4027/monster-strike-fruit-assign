@@ -583,3 +583,94 @@ label.gi-group-title { display: flex; align-items: center; gap: 6px; cursor: poi
 @media (min-width: 768px) {
     .ms-float .history-controls { justify-content: flex-end; }
 }
+
+/* =====================================================================
+   手機版 (768px 以下)：角色／庫存／分配改成分頁，內容縮進螢幕寬度
+   ===================================================================== */
+.mobile-tabs { display: none; }
+@media (max-width: 768px) {
+    .mobile-tabs {
+        display: flex;
+        gap: 6px;
+        position: sticky; /* 平時在原位，滑過去後黏在頂端 */
+        top: 0;
+        z-index: 20;
+        margin: 0 calc(-1 * var(--ms-sp-3)) var(--ms-sp-3);
+        padding: var(--ms-sp-2) var(--ms-sp-3);
+        background: color-mix(in srgb, var(--ms-bg) 90%, transparent);
+        backdrop-filter: blur(10px);
+    }
+    .mobile-tabs button {
+        flex: 1 1 0;
+        min-height: 44px;
+        padding: 0 4px;
+        border: 1px solid var(--ms-border);
+        border-radius: var(--ms-r-md);
+        background: var(--ms-surface);
+        color: var(--ms-text-muted);
+        font: 700 14px / 1.2 var(--ms-font);
+        white-space: nowrap;
+        cursor: pointer;
+    }
+    .mobile-tabs button[aria-pressed="true"] { background: var(--ms-accent); border-color: var(--ms-accent); color: var(--ms-accent-contrast); }
+    .mobile-tabs button:focus-visible { outline: none; box-shadow: var(--ms-focus); }
+    body[data-mtab="character"] [data-mpanel]:not([data-mpanel="character"]),
+    body[data-mtab="inventory"] [data-mpanel]:not([data-mpanel="inventory"]),
+    body[data-mtab="assign"] [data-mpanel]:not([data-mpanel="assign"]) { display: none; }
+
+    .ms-page > header { margin-bottom: var(--ms-sp-3); }
+    .header-controls { gap: 6px; }
+    .header-controls .btn { min-height: 36px; padding: 0 10px; font-size: 13px; }
+    .tabs-header { gap: 6px; }
+    .tab-btn { padding: 8px 10px; font-size: 13px; }
+
+    /* 庫存總覽、鳥籠：一排多放幾個 */
+    .inventory-container { gap: 10px; }
+    .inventory-box { padding: var(--ms-sp-2); min-width: 0; }
+    #tab-overview .fruit-grid { gap: 6px; }
+    #tab-overview .col-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #tab-overview .col-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #tab-overview .inventory-item { padding: 6px 4px; }
+    #tab-overview .inventory-item strong { font-size: 13px; overflow-wrap: anywhere; }
+    #tab-overview .status-indicator { font-size: 15px; padding: 2px 0; }
+    #tab-overview .overview-footer { font-size: 11px; flex-wrap: wrap; justify-content: center; gap: 0 6px; }
+    .bank-container { align-items: stretch; }
+    #bankFruitSelectors { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ms-sp-2); }
+    .bank-slot { padding: var(--ms-sp-2); justify-content: flex-start; }
+
+    /* 暫存箱：和分配表同一種排法 (深色標題列＋一顆一列)，操作按鈕放在標題列右邊 */
+    #storageTable { display: block; min-width: 0; background: none; }
+    #storageTable tbody { display: block; }
+    #storageTable thead { display: none; }
+    #storageTable tr { position: relative; display: block; margin-bottom: 15px; border: 1px solid var(--ms-border); border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    #storageTable td { display: block; position: relative; padding: 5px 12px 5px 28%; border-right: none; }
+    #storageTable td:before {
+        content: attr(data-label);
+        position: absolute;
+        left: 15px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-weight: bold;
+        font-size: 14px;
+        color: var(--ms-text-muted);
+    }
+    #storageTable td:first-child { width: auto; min-height: 46px; padding: 11px 150px 11px 15px; background-color: #374151; color: white; font-size: 14px; overflow-wrap: anywhere; }
+    #storageTable td:first-child:before, #storageTable td:nth-child(6):before { display: none; }
+    #storageTable td:nth-child(6) { position: absolute; top: 5px; right: 8px; padding: 0; border: 0; background: none; }
+    #storageTable td:nth-child(6) .btn { min-height: 36px; padding: 0 10px !important; background-color: var(--ms-surface); border-color: var(--ms-border); }
+    #storageTable select { min-width: 0; min-height: 36px; height: 36px; padding: 4px 8px; font-size: 14px; }
+    #storageTable td[colspan] { padding: 15px; border-radius: var(--ms-r-sm); background: none; color: var(--ms-text); }
+
+    /* 分配：選單縮進螢幕內，跟著整頁捲動 */
+    .search-row { margin-bottom: var(--ms-sp-3); }
+    .sort-select { width: 100%; }
+    .preset-controls { gap: 6px; }
+    .preset-controls select { flex-basis: 100%; }
+    .preset-controls .btn { flex: 1 1 40%; padding: 0 6px; }
+    .table-scroll-container { max-height: none; border: 0; }
+    #fruitTable { display: block; min-width: 0; background: none; }
+    #fruitTable tbody { display: block; }
+    #fruitTable td:first-child { width: auto; }
+    #fruitTable td[colspan] { border-radius: var(--ms-r-sm); text-align: center; }
+    #fruitTable select { min-width: 0; min-height: 36px; }
+}

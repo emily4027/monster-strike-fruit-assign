@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <!-- hide-fruit4：預設不顯示果實 4，由「顯示果實 4」勾選切換 (script.js) -->
-<body class="ms-page ms-has-dock hide-fruit4">
+<body class="ms-page ms-has-dock hide-fruit4" data-mtab="assign">
 
     <!-- 標頭區 -->
     <header class="ms-header">
@@ -74,8 +74,15 @@
         </div>
     </header>
 
+    <!-- 手機分頁 (桌機不顯示)：平時在原位，滑過去後黏在畫面頂端 -->
+    <nav class="mobile-tabs" id="mobileTabs" aria-label="切換區塊">
+        <button type="button" data-mtab="character">👥 角色</button>
+        <button type="button" data-mtab="inventory">📦 庫存</button>
+        <button type="button" data-mtab="assign">🍎 分配 (<span id="mobileAssignCount">0</span>)</button>
+    </nav>
+
     <!-- 角色管理 -->
-    <section class="section-card ms-card">
+    <section class="section-card ms-card" data-mpanel="character">
         <h2>角色管理 (主力需求方)</h2>
         <div class="control-row">
             <input type="text" id="newCharacter" placeholder="輸入主力角色名稱" class="input-wide">
@@ -87,7 +94,7 @@
     </section>
 
     <!-- 果實庫存管理 (新增分頁) -->
-    <section class="section-card ms-card">
+    <section class="section-card ms-card" data-mpanel="inventory">
         <h2>果實庫存管理</h2>
         
         <!-- 分頁按鈕 -->
@@ -178,7 +185,7 @@
     </section>
 
     <!-- 果實分配 -->
-    <section class="section-card ms-card">
+    <section class="section-card ms-card" data-mpanel="assign">
         <h2>果實分配 (主力區) (<span id="uncompletedCharCount">0</span> 待辦)</h2>
         <div style="text-align: center; margin-bottom: 15px;">
              <button id="resetAssignments" class="btn btn-red">🔄 重置角色果實</button>
