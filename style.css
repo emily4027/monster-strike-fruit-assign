@@ -483,8 +483,17 @@ label.gi-group-title { display: flex; align-items: center; gap: 6px; cursor: poi
    樣式留在這裡；共用的狀態燈、浮動列排法在 theme.css）
    ===================================================================== */
 .ms-page { margin: 0; padding: var(--ms-sp-4) var(--ms-sp-4) calc(var(--ms-sp-6) + var(--ms-dock-h)); }
+/* 內容上限 1568px（加左右邊距 16px 共 1600px）；桌機右邊至少留 --float-rail 給懸浮按鈕，不夠時內容變窄、往左靠 */
+.ms-page { --content-max: 1568px; --float-rail: 0px; }
 .ms-page > header,
-.ms-page > section { max-width: 1200px; margin-left: auto; margin-right: auto; }
+.ms-page > section {
+    max-width: var(--content-max);
+    margin-left: max(0px, (100% - var(--content-max)) / 2);
+    margin-right: max(var(--float-rail), (100% - var(--content-max)) / 2);
+}
+@media (min-width: 1200px) {
+    .ms-page { --float-rail: 174px; }
+}
 .ms-page > header { margin-bottom: var(--ms-sp-5); }
 .ms-header .cloud-status { margin: 0; }
 .ms-header #user-info { gap: var(--ms-sp-2); padding-right: var(--ms-sp-1); }
