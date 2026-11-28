@@ -17,7 +17,8 @@
     <link rel="stylesheet" href="/monster-strike-toolbox/theme.css">
     <link rel="stylesheet" href="style.css">
 </head>
-<body class="ms-page ms-has-dock">
+<!-- hide-fruit4：預設不顯示果實 4，由「顯示果實 4」勾選切換 (script.js) -->
+<body class="ms-page ms-has-dock hide-fruit4">
 
     <!-- 標頭區 -->
     <header class="ms-header">
@@ -148,6 +149,10 @@
                 <input type="text" id="newStorageChar" placeholder="輸入倉庫角色名稱 (例: 4星角)" class="input-wide">
                 <button id="addStorageChar" class="btn btn-green">➕ 新增倉庫角色</button>
                 <input type="text" id="searchStorageChar" placeholder="🔍 搜尋倉庫..." style="margin-left: 10px;">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="showFourthStorage">
+                    <span>顯示果實 4<span id="fourthCountStorage"></span></span>
+                </label>
             </div>
             
             <div class="table-container">
@@ -200,6 +205,10 @@
                 <label class="checkbox-label">
                     <input type="checkbox" id="hideCompletedCheckbox">
                     <span>隱藏已完成分配</span>
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="showFourthMain">
+                    <span>顯示果實 4<span id="fourthCountMain"></span></span>
                 </label>
             </div>
         </div>

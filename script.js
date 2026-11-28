@@ -24,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =====================================================
     const BANK_SLOTS = 7;            // 固定 7 個鳥籠
     const FRUITS_PER_CHAR = 4;       // 每個角色 4 顆果實
+    const SHOW_FOURTH_KEY = 'fruit_show_fourth'; // 是否顯示果實 4 (只記在這台裝置，不進存檔)
     const SEARCH_DEBOUNCE_MS = 300;  // 搜尋輸入延遲
 
     const USER_CACHE_KEY = 'fruit_user_cache_v1';
@@ -192,6 +193,10 @@ document.addEventListener('DOMContentLoaded', () => {
         searchInput: $('searchCharacter'),
         filterModeCheckbox: $('filterModeCheckbox'),
         hideCompletedCheckbox: $('hideCompletedCheckbox'),
+        showFourthMain: $('showFourthMain'),
+        showFourthStorage: $('showFourthStorage'),
+        fourthCountMain: $('fourthCountMain'),
+        fourthCountStorage: $('fourthCountStorage'),
         presetCharacterSelect: $('presetCharacter'),
         uncompletedCharCount: $('uncompletedCharCount'),
         sortCharacterBy: $('sortCharacterBy'),
@@ -2500,6 +2505,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderStorageTable();
         renderTable();
         updatePresetCharacterSelect();
+        updateFourthCounts();
 
         if (DOM.storageCharCount) DOM.storageCharCount.textContent = state.storageCharacters.length;
         if (DOM.uncompletedCharCount) DOM.uncompletedCharCount.textContent = getUncompletedCharacterCount();
@@ -2564,6 +2570,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
         appendFruits(ATTACK_CATEGORIES, DOM.attackFruitsOverview);
         appendFruits([OTHER_CATEGORY], DOM.otherFruitsOverview);
+    }
+
+    // 果實 4 平常收起來：勾選後兩張表一起顯示 (設定記在這台裝置)
+    function applyShowFourth(show) {
+        document.body.classList.toggle('hide-fruit4', !show);
+        DOM.showFourthMain.checked = show;
+        DOM.showFourthStorage.checked = show;
+    }
+
+    // 勾選旁標出有填果實 4 的角色數，收起來時也不會漏看
+    function updateFourthCounts() {
+        const label = (names, assignments) => {
+            const count = names.filter((name) => (assignments[name] || [])[FRUITS_PER_CHAR - 1]).length;
+            return count ? `（${count} 隻有填）` : '';
+        };
+        DOM.fourthCountMain.textContent = label(state.characters, state.fruitAssignments);
+        DOM.fourthCountStorage.textContent = label(state.storageCharacters, state.storageAssignments);
     }
 
     function renderBankSelectors() {
@@ -3331,6 +3354,15 @@ document.addEventListener('DOMContentLoaded', () => {
         DOM.searchInput.oninput = debounce(refreshTable, SEARCH_DEBOUNCE_MS);
         DOM.filterModeCheckbox.onchange = () => renderTable();
         DOM.hideCompletedCheckbox.onchange = refreshTable;
+
+        // 顯示果實 4：兩個勾選框同步
+        applyShowFourth(store.get(SHOW_FOURTH_KEY) === '1');
+        [DOM.showFourthMain, DOM.showFourthStorage].forEach((box) => {
+            box.onchange = () => {
+                applyShowFourth(box.checked);
+                store.set(SHOW_FOURTH_KEY, box.checked ? '1' : '0');
+            };
+        });
         DOM.sortCharacterBy.onchange = refreshTable;
 
         // 快速分配組合
