@@ -1482,12 +1482,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ---- 登入 / 登出 ----
+    // 沒有頭像時用名字縮寫在本機畫一張，不把名字送到外站
+    // AVATAR_BEGIN
+    function initialsAvatar(displayName) {
+        const words = String(displayName || 'User').trim().split(/\s+/);
+        const text = (words.length > 1 ? words.slice(0, 2).map((w) => Array.from(w)[0]) : Array.from(words[0]).slice(0, 2)).join('').toUpperCase();
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#2f7fd8"/><text x="32" y="33" fill="#fff" font-family="sans-serif" font-size="27" text-anchor="middle" dominant-baseline="central">${escapeHtml(text)}</text></svg>`;
+        return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    }
+    // AVATAR_END
+
     function renderAuthUI(userData) {
         if (userData && DOM.userInfo) {
             DOM.userInfo.style.display = 'flex';
             DOM.userDisplayName.textContent = userData.displayName || '使用者';
-            const defaultAvatar = 'https://ui-avatars.com/api/?name=' + encodeURIComponent(userData.displayName || 'User') + '&background=random';
-            DOM.userAvatar.src = userData.photoURL || defaultAvatar;
+            DOM.userAvatar.src = userData.photoURL || initialsAvatar(userData.displayName);
         } else if (DOM.userInfo) {
             DOM.userInfo.style.display = 'none';
         }
@@ -2739,21 +2748,75 @@ document.addEventListener('DOMContentLoaded', () => {
         return map;
     }
 
+    // GACHA_GUESS_BEGIN
     // 直接在抽卡統計改了名字：同一筆紀錄中「已處理的名字不見了、又多了一個沒處理的名字」，
-    // 而且剛好只有一對時，把匯入狀態接到新名字上 (兩對以上猜不出對應，就不處理)
-    function recoverRenamedGachaEntries() {
-        let recovered = 0;
-        gachaImport.records.forEach((record) => {
+    // 而且剛好只有一對時，可能是改名，也可能是刪掉舊的、補另一隻，所以只列出來問使用者 (兩對以上猜不出對應，就不處理)
+    function findRenameGuesses(records, imports) {
+        const guesses = [];
+        records.forEach((record) => {
             const rid = String(record.id);
             const names = parseGachaCharacters(record.notes).map((c) => c.name);
-            const orphans = state.gachaImports.filter((e) => e.rid === rid && !names.includes(e.name) && (e.linked.length || e.trashed));
-            const fresh = names.filter((n) => !findGachaEntry(rid, n));
-            if (orphans.length === 1 && fresh.length === 1) {
-                orphans[0].name = fresh[0];
-                recovered++;
-            }
+            const entries = imports.filter((e) => e.rid === rid);
+            const orphans = entries.filter((e) => !names.includes(e.name) && (e.linked.length || e.trashed));
+            const fresh = names.filter((n) => !entries.some((e) => e.name === n));
+            if (orphans.length === 1 && fresh.length === 1) guesses.push({ record, rid, from: orphans[0].name, to: fresh[0] });
         });
-        return recovered;
+        return guesses;
+    }
+
+    // 套用使用者的決定，回傳有沒有改到。重新找一次狀態，等待回答期間資料被換掉時不會寫錯
+    //   'join'：匯入狀態接到新名字上
+    //   'new'：不移動對應，替新名字留一筆空的狀態 (存檔格式不變)，之後就不算「沒處理過的名字」，不會再問同一組
+    function applyRenameGuess(imports, { rid, from, to }, choice) {
+        const orphan = imports.find((e) => e.rid === rid && e.name === from);
+        if (!orphan || imports.some((e) => e.rid === rid && e.name === to)) return false;
+        if (choice === 'join') orphan.name = to;
+        else imports.push({ rid, name: to, linked: [], trashed: 0 });
+        return true;
+    }
+
+    // 同樣的「舊名 → 新名」在多筆紀錄出現時合在一起問
+    function groupRenameGuesses(guesses) {
+        const groups = new Map();
+        guesses.forEach((g) => {
+            const key = JSON.stringify([g.from, g.to]);
+            groups.set(key, [...(groups.get(key) || []), g]);
+        });
+        return [...groups.values()];
+    }
+    // GACHA_GUESS_END
+
+    function askRenameGuess(group) {
+        const { from, to } = group[0];
+        const label = ({ record, rid }) => `「${gachaRecordLabel(record) || rid}」`;
+        const where = group.length > 1 ? `${group.length} 筆抽卡紀錄（${group.slice(0, 3).map(label).join('、')}${group.length > 3 ? '…' : ''}）` : `抽卡紀錄${label(group[0])}`;
+        const targets = [...new Set(group.flatMap((g) => (findGachaEntry(g.rid, from) || { linked: [] }).linked.map((l) => `「${l.n}」`)))];
+        const before = targets.length ? `之前對應到果實分配的${targets.join('、')}` : '之前移到垃圾桶';
+        const choices = [
+            { value: 'join', label: `接回：「${to}」就是原本的「${from}」`, cls: 'btn-blue' },
+            { value: 'new', label: `當成新角色：「${to}」是另一隻`, cls: 'btn-green' }
+        ];
+        if (group.length > 1) choices.push({ value: 'each', label: '逐筆決定', cls: 'btn-gray' });
+        return customChoice(`${where}裡的「${from}」不見了，多了「${to}」。「${from}」${before}。要怎麼處理？（按 × 先不決定，下次再問）`, '抽卡紀錄改過名字？', choices);
+    }
+
+    // 逐組詢問；期間存檔或登入狀態變了就停手。回傳 { recovered, changed, stopped }
+    async function resolveRenameGuesses() {
+        const context = `${currentSlot}|${saveEpoch()}`;
+        const queue = groupRenameGuesses(findRenameGuesses(gachaImport.records, state.gachaImports));
+        const result = { recovered: 0, changed: 0, stopped: false };
+        while (queue.length) {
+            const group = queue.shift();
+            const choice = await askRenameGuess(group);
+            if (context !== `${currentSlot}|${saveEpoch()}`) return { ...result, stopped: true };
+            if (choice === 'each') queue.unshift(...group.map((g) => [g]));
+            if (choice !== 'join' && choice !== 'new') continue;
+            const applied = group.filter((g) => applyRenameGuess(state.gachaImports, g, choice)).length;
+            result.changed += applied;
+            if (choice === 'join') result.recovered += applied;
+            if (applied) commit({ history: false });
+        }
+        return result;
     }
 
     function gachaActionOptionsHtml(row, linked) {
@@ -2960,11 +3023,15 @@ document.addEventListener('DOMContentLoaded', () => {
             gachaImport.records = applyCharacterRenames(records, renames);
             gachaImport.otherAccounts = otherAccounts;
             const fixed = renameGachaEntriesByFixes(renames);
-            const recovered = recoverRenamedGachaEntries();
             const dated = backfillGachaLinkDates();
-            if (fixed > 0 || recovered > 0 || dated > 0) commit({ history: false });
+            if (fixed > 0 || dated > 0) commit({ history: false });
+            const { recovered, stopped } = await resolveRenameGuesses();
+            if (stopped) {
+                DOM.gachaImportSource.textContent = '存檔或登入狀態變了，請關閉後重新開啟。';
+                return;
+            }
             DOM.gachaImportSource.textContent = `資料來源：${source}`
-                + (recovered > 0 ? `（${recovered} 隻在抽卡統計改過名字的角色已自動接回）` : '');
+                + (recovered > 0 ? `（${recovered} 隻在抽卡統計改過名字的角色已接回）` : '');
         } catch (e) {
             console.error('[GACHA] 讀取抽卡紀錄失敗', e);
             DOM.gachaImportSource.textContent = '讀取抽卡紀錄失敗，請檢查網路後再試一次。';
