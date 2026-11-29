@@ -217,6 +217,10 @@
                     <input type="checkbox" id="showFourthMain">
                     <span>顯示果實 4<span id="fourthCountMain"></span></span>
                 </label>
+                <!-- 角色名稱顯示 (各工具共用的設定)：名冊讀到後由 JS 填選項並顯示 -->
+                <label id="nameModeGroup" class="name-mode-group" hidden>名稱顯示
+                    <select id="nameModeSelect"></select>
+                </label>
             </div>
         </div>
 
@@ -511,6 +515,7 @@
     <script src="/monster-strike-toolbox/shared/shared.js"></script>
     <script src="storage.js"></script>
     <script src="drafts.js"></script>
+    <script src="display.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

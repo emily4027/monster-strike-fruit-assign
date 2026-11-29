@@ -111,6 +111,7 @@ python -m http.server 8000     # 然後開啟 http://localhost:8000
 ├── script.js       # 核心邏輯
 ├── storage.js      # 本機儲存包裝與舊資料搬移
 ├── drafts.js       # 未上傳修改的本機草稿與版本判斷
+├── display.js      # 角色名稱顯示（只產生畫面文字）
 ├── tests/          # Node 測試（node --test tests/）
 ├── CHANGELOG.md    # 更新日誌
 └── README.md       # 專案說明

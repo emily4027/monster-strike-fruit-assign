@@ -185,6 +185,29 @@ input[type="text"]:focus, select:focus {
 
 .checkbox-label { display: flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; font-size: 14px; }
 
+/* 角色名稱顯示：切換選單、換名後的「譯」標記與原名 */
+.name-mode-group { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+.name-mode-group[hidden] { display: none; }
+.shown-name { overflow-wrap: anywhere; }
+.name-tr-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 4px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 1.2;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.orig-name { display: block; font-size: 12px; font-weight: 400; opacity: 0.75; overflow-wrap: anywhere; }
+
+/* 換名後列會變高：操作欄改回表格儲存格，底線才會和整列對齊 (蓋過 script.js 的行內 flex) */
+@media (min-width: 769px) {
+    #storageTable tr:has(.shown-name) td:nth-child(6) { display: table-cell !important; white-space: nowrap; }
+    #storageTable tr:has(.shown-name) td:nth-child(6) > div { display: inline-flex !important; margin-right: 5px; vertical-align: middle; }
+}
+
 /* 排序選單樣式 */
 .sort-select {
     width: 260px;

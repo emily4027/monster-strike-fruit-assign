@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const FRUITS_PER_CHAR = 4;       // 每個角色 4 顆果實
     const MOBILE_TAB_KEY = 'fruit_mobile_tab';   // 手機分頁停在哪一頁 (只記在這台裝置)
     const SHOW_FOURTH_KEY = 'fruit_show_fourth'; // 是否顯示果實 4 (只記在這台裝置，不進存檔)
+    const CHARACTER_ROSTER_URL = '/monster-strike-gacha-data/characters.json';   // 角色名冊 (名稱顯示用)
     const SEARCH_DEBOUNCE_MS = 300;  // 搜尋輸入延遲
 
     const USER_CACHE_KEY = 'fruit_user_cache_v1';
@@ -110,6 +111,20 @@ document.addEventListener('DOMContentLoaded', () => {
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
 
+    // ---- 角色名稱顯示 (進化前／各階段／最終形態)：只換畫面文字，資料一律是原名 ----
+    // display.js 或 pools.js 沒載入 (舊快取) 時照原名顯示
+    const nameDisplay = window.FruitDisplay ? window.FruitDisplay.createNameDisplay(window.CharacterPools, escapeHtml) : null;
+    const nameHtml = (name) => (nameDisplay ? nameDisplay.nameHtml(name) : escapeHtml(name));
+    const nameText = (name) => (nameDisplay ? nameDisplay.nameText(name) : name);
+    // 換模式時就地改字，不重畫表格 (重畫會補齊 state 的空欄位，也會打斷正在操作的選單)
+    const namePainters = new WeakMap();   // 元素 → 重新寫字的函式
+    const paintName = (el, paint) => { namePainters.set(el, paint); paint(); };
+    const setNameCell = (el, name) => paintName(el, () => {
+        if (nameDisplay && nameDisplay.shownName(name)) el.innerHTML = nameHtml(name);
+        else el.textContent = name;
+    });
+    const setNameMessage = (el, build) => paintName(el, () => { el.textContent = build(); });
+
     // 本機儲存包裝：隱私模式或容量滿時 localStorage 會丟例外，
     // 讀取失敗當作沒資料；寫入失敗提示一次，避免默默中斷流程
     let storageWarned = false;
@@ -161,6 +176,12 @@ document.addEventListener('DOMContentLoaded', () => {
         option.value = value;
         option.textContent = text;
         select.appendChild(option);
+        return option;
+    };
+    // 角色選項：值 (value) 是原名，只有顯示的文字會換；build 用目前的名稱顯示組出文字
+    const addNameOption = (select, value, build) => {
+        const option = addOption(select, value, build());
+        namePainters.set(option, () => { option.textContent = build(); });
     };
 
     // 中文輸入法選字時按的 Enter 不算 (isComposing / keyCode 229)
@@ -2032,7 +2053,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         groups.forEach((slots, name) => {
             transferTargetSlots.set(name, getSlotIndex(slots[0]));
-            addOption(DOM.transferTargetSelect, name, `${name} (${slots.length} ${countSuffix})`);
+            addNameOption(DOM.transferTargetSelect, name, () => `${nameText(name)} (${slots.length} ${countSuffix})`);
         });
         if (groups.size === 1) DOM.transferTargetSelect.value = [...groups.keys()][0];
     }
@@ -2124,7 +2145,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (slotCount === 0) return customAlert(`倉庫角色「${charName}」目前沒有持有任何果實。`);
 
             DOM.storageSourceSelector.style.display = 'block';
-            DOM.transferSourceMessage.textContent = `來源：倉庫角色「${charName}」`;
+            setNameMessage(DOM.transferSourceMessage, () => `來源：倉庫角色「${nameText(charName)}」`);
             DOM.transferDestinationType.disabled = true;
 
             DOM.storageSourceSlotSelect.innerHTML = '';
@@ -2148,7 +2169,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     currentTransfer.sourceType = 'storage';
                     currentTransfer.fruitName = slot.fruitName;
                     currentTransfer.sourceIndex = [charName, slot.slotIndex];
-                    DOM.transferSourceMessage.textContent = `來源：倉庫角色「${charName}」的果實 ${slot.slotIndex + 1} (「${slot.fruitName}」)`;
+                    setNameMessage(DOM.transferSourceMessage, () => `來源：倉庫角色「${nameText(charName)}」的果實 ${slot.slotIndex + 1} (「${slot.fruitName}」)`);
 
                     DOM.transferDestinationType.disabled = false;
                     DOM.transferDestinationType.value = '';
@@ -2172,14 +2193,14 @@ document.addEventListener('DOMContentLoaded', () => {
             currentTransfer.fruitName = fruitName;
             currentTransfer.sourceIndex = sourceIdentifier;
 
-            let sourceMsg = '';
+            let sourceMsg = () => '';
             if (sourceType === 'bank') {
-                sourceMsg = `來源：英雄 BANK (鳥籠 ${sourceIdentifier + 1}) 的「${fruitName}」`;
+                sourceMsg = () => `來源：英雄 BANK (鳥籠 ${sourceIdentifier + 1}) 的「${fruitName}」`;
             } else if (sourceType === 'storage') {
                 const [charName, slotIndex] = sourceIdentifier;
-                sourceMsg = `來源：倉庫角色「${charName}」的果實 ${slotIndex + 1} (「${fruitName}」)`;
+                sourceMsg = () => `來源：倉庫角色「${nameText(charName)}」的果實 ${slotIndex + 1} (「${fruitName}」)`;
             }
-            DOM.transferSourceMessage.textContent = sourceMsg;
+            setNameMessage(DOM.transferSourceMessage, sourceMsg);
             DOM.transferDestinationType.disabled = false;
             loadDestinationTypes(fruitName);
         } else {
@@ -2244,11 +2265,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function getFruitSources(fruitName) {
         const sources = [];
         state.bankAssignments.forEach((f, i) => {
-            if (f === fruitName) sources.push({ type: 'bank', index: i, text: `英雄 BANK：鳥籠 ${i + 1}` });
+            if (f === fruitName) sources.push({ type: 'bank', index: i, text: () => `英雄 BANK：鳥籠 ${i + 1}` });
         });
         state.storageCharacters.forEach((charName) => {
             (state.storageAssignments[charName] || []).forEach((f, i) => {
-                if (f === fruitName) sources.push({ type: 'storage', index: [charName, i], text: `倉庫角色：${charName} / 果實 ${i + 1}` });
+                if (f === fruitName) sources.push({ type: 'storage', index: [charName, i], text: () => `倉庫角色：${nameText(charName)} / 果實 ${i + 1}` });
             });
         });
         return sources;
@@ -2261,9 +2282,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sources.length === 0) return customAlert(`目前鳥籠與倉庫中都沒有「${fruitName}」。`);
 
         currentPull = { charName, slotIndex, fruitName, sources };
-        DOM.pullFruitMessage.textContent = `把「${fruitName}」搬給「${charName}」的果實 ${slotIndex + 1}，從哪裡拿？`;
+        setNameMessage(DOM.pullFruitMessage, () => `把「${fruitName}」搬給「${nameText(charName)}」的果實 ${slotIndex + 1}，從哪裡拿？`);
         DOM.pullSourceSelect.innerHTML = '';
-        sources.forEach((source, i) => addOption(DOM.pullSourceSelect, i, source.text));
+        sources.forEach((source, i) => addNameOption(DOM.pullSourceSelect, i, source.text));
         toggleModal(DOM.pullFruitModal, true);
     }
 
@@ -2733,15 +2754,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const linked = getLinkedSet();
         const itemHtml = (row, index) => {
-            const name = `<span class="gi-name">${escapeHtml(row.name)}</span>`;
+            const name = `<span class="gi-name">${nameHtml(row.name)}</span>`;
             if (gachaImport.tab === 'pending') {
                 return `<div class="gi-row">${name}
                     <select class="gi-action" data-index="${index}">${gachaActionOptionsHtml(row, linked)}</select>
                     <span class="gi-result" data-result="${index}">${escapeHtml(gachaActionResult(row))}</span></div>`;
             }
             if (gachaImport.tab === 'imported') {
-                const target = `${row.link.n}${row.link.t === 'storage' ? '（倉庫）' : ''}`;
-                return `<div class="gi-row">${name}<span class="gi-result">→ ${escapeHtml(target)}</span>
+                return `<div class="gi-row">${name}<span class="gi-result">→ ${nameHtml(row.link.n)}${row.link.t === 'storage' ? '（倉庫）' : ''}</span>
                     <button class="btn btn-gray btn-small gi-unlink" data-index="${index}">取消對應</button></div>`;
             }
             return `<div class="gi-row">${name}<button class="btn btn-blue btn-small gi-restore" data-index="${index}">找回</button></div>`;
@@ -3330,7 +3350,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const li = document.createElement('li');
             li.className = 'character-list-item';
             const span = document.createElement('span');
-            span.textContent = name;
+            setNameCell(span, name);
 
             const actionDiv = document.createElement('div');
             actionDiv.className = 'character-actions';
@@ -3393,7 +3413,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const assigned = state.storageAssignments[name];
             const row = document.createElement('tr');
             const nameCell = document.createElement('td');
-            nameCell.textContent = name;
+            setNameCell(nameCell, name);
             row.appendChild(nameCell);
 
             let hasAnyFruit = false;
@@ -3522,7 +3542,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isCharacterCompleted(name)) row.classList.add('row-completed');
 
             const nameCell = document.createElement('td');
-            nameCell.textContent = name;
+            setNameCell(nameCell, name);
             nameCell.setAttribute('data-label', '角色');
             row.appendChild(nameCell);
 
@@ -3588,7 +3608,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentVal = DOM.presetCharacterSelect.value;
         DOM.presetCharacterSelect.innerHTML = '<option value="">選擇角色</option>';
         const searchFiltered = term ? filtered.filter((n) => n.toLowerCase().includes(term)) : filtered;
-        searchFiltered.forEach((n) => addOption(DOM.presetCharacterSelect, n, n));
+        searchFiltered.forEach((n) => addNameOption(DOM.presetCharacterSelect, n, () => nameText(n)));
         if (searchFiltered.includes(currentVal)) DOM.presetCharacterSelect.value = currentVal;
         else if (searchFiltered.length === 1) DOM.presetCharacterSelect.value = searchFiltered[0];
     }
@@ -4230,6 +4250,60 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    // ---- 角色名稱顯示：設定各工具共用 (NAME_MODE_KEY)，選單要名冊讀到才出現 ----
+    const nameModeSelect = $('nameModeSelect');
+    // 設定是跨工具的純字串，不經過本工具的存檔
+    const readRawSetting = (key) => window.localStorage.getItem(key);
+
+    // 只改畫面上的角色名稱文字，不重畫、不碰資料與存檔
+    function refreshNames() {
+        document.querySelectorAll([
+            '#fruitTableBody td:first-child', '#storageTableBody td:first-child', '#characterList span',
+            '#presetCharacter option', '#transferTargetSelect option', '#pullSourceSelect option',
+            '#transferSourceMessage', '#pullFruitMessage'
+        ].join(',')).forEach((el) => {
+            const paint = namePainters.get(el);
+            if (paint) paint();
+        });
+        // 匯入視窗開著時 (別的分頁改了設定)：重畫清單，選到一半的處理方式記在 gachaImport 裡
+        if (DOM.gachaImportModal.classList.contains('show') && DOM.gachaImportList.querySelector('.gi-name')) renderGachaImport();
+    }
+
+    async function loadNameDisplay() {
+        // pools.js / display.js 沒載入、是舊版，或 index.html 是舊版：不出現選單
+        if (!nameDisplay || !nameModeSelect || nameDisplay.modes.length === 0) return;
+        try {
+            const res = await fetch(CHARACTER_ROSTER_URL, { cache: 'no-cache' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            nameDisplay.setRoster(await res.json());
+        } catch (e) {
+            console.warn('[NAMES] 讀不到角色名冊，照原名顯示', e);
+            return;
+        }
+        nameDisplay.readMode(readRawSetting);
+        nameModeSelect.replaceChildren(...nameDisplay.modes.map((m) => new Option(m.label, m.value)));
+        nameModeSelect.value = nameDisplay.getMode();
+        $('nameModeGroup').hidden = false;
+        refreshNames();
+    }
+
+    function bindNameDisplay() {
+        if (!nameDisplay || !nameModeSelect) return;
+        nameModeSelect.addEventListener('change', () => {
+            nameDisplay.setMode(nameModeSelect.value);
+            // 選 base 也要寫入；存不了就只在這次開啟期間有效
+            try { window.localStorage.setItem(nameDisplay.modeKey, nameDisplay.getMode()); } catch (e) { /* 無法使用儲存空間 */ }
+            refreshNames();
+        });
+        // 別的分頁 (含其他工具) 改了設定
+        window.addEventListener('storage', (e) => {
+            if (!nameDisplay.hasRoster() || (e.key !== null && e.key !== nameDisplay.modeKey)) return;
+            if (!nameDisplay.readMode(readRawSetting)) return;
+            nameModeSelect.value = nameDisplay.getMode();
+            refreshNames();
+        });
+    }
+
     function bindEvents() {
         bindLifecycleEvents();
         bindSlotEvents();
@@ -4244,6 +4318,7 @@ document.addEventListener('DOMContentLoaded', () => {
         bindAssignmentEvents();
         bindResetAllEvent();
         bindGachaImportEvents();
+        bindNameDisplay();
     }
 
 
@@ -4264,4 +4339,5 @@ document.addEventListener('DOMContentLoaded', () => {
     bindEvents();
     loadToolboxMenu();
     initApp();
+    loadNameDisplay();
 });

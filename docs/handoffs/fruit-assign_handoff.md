@@ -1,9 +1,10 @@
 # fruit-assign 果實分配 交接（2026-11-29）
 
-前任 Session：`local_ec23dbf8-a1ea-498e-8910-d2fb4228fa67`（再前任 `local_ec0bd7bf-b7b8-4de6-8492-7a290432f9e0`）
+前任 Session：`local_f09d2f9f-fd5b-4143-a1c5-0be21dfbd7e0`（再前任 `local_ec23dbf8-a1ea-498e-8910-d2fb4228fa67`）
 
 ## 現況
-- 線上版本 **1.13.1**（tag `v1.13.1`），29 個測試全過。
+- 線上版本 **1.14.0**（tag `v1.14.0`），39 個測試全過。
+- 1.14.0 角色名稱顯示：只換畫面文字，切換時就地改字不重畫。做法、換名位置、限制看 `docs/notes/fruit-assign/2026-11-29-名稱顯示.md`。
 - 1.13.1 修 B2／B5：登入後未存成功的修改有本機草稿保底。做法、取捨、限制看 `docs/notes/fruit-assign/2026-11-29-未上傳修改本機保底.md`。
 - 工作區乾淨，沒有背景程式。
 
@@ -12,7 +13,7 @@
 
 ## 未驗證
 - 真帳號、真 Firestore 的存檔與草稿補存（只用假的 Firebase 測）。
-- 真手機（草稿補存、分頁黏頂端、底部懸浮列、暫存箱）。
+- 真手機（名稱顯示、草稿補存、分頁黏頂端、底部懸浮列、暫存箱）。
 
 ## 已知限制
 - 草稿相關限制見上面的開發筆記。
@@ -32,4 +33,5 @@
 - `node --test tests/`
 - 雲端存檔：共用筆記資料夾 `C:\Users\ongvi\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_1e3df72c-b05b-40ce-8543-9cc3a1702cc2\fruit-assign-browser\`，`node scenarios.mjs new`（16 項，約 2 分鐘，一次只能跑一個；假 Firebase，不連正式雲端）；`r2.mjs`、`repro.mjs`、`r4.mjs`、`r5.mjs` 是審查找到的情況。先複製到自己的 scratchpad 再跑。
 - 版面量測：`C:\Users\ongvi\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_aa4972c3-f1e1-41e7-acbc-48185503bbc6\fruit-assign-shot.mjs`（不在就重寫），先複製到自己的 scratchpad 再跑：`node fruit-assign-shot.mjs <標籤> 1920,375 light,dark full,empty tab-overview,tab-storage full|view|none`。
-- 換行：`index.html`、`script.js`、`style.css`、`drafts.js` 是 CRLF，用程式改檔要保留。
+- 名稱顯示：同資料夾 `fruit-assign-names\`，複製到 scratchpad 後 `git archive v1.13.1` 解到 `base\`，跑 `node verify.mjs`（未登入）；登入用上面那個資料夾加 `namemode.mjs`。
+- 換行：`index.html`、`script.js`、`style.css`、`drafts.js`、`display.js` 是 CRLF，用程式改檔要保留。
