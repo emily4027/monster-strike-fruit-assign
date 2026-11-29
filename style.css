@@ -111,14 +111,13 @@ input[type="text"]:focus, select:focus {
 .btn-sky { background-color: #2f7fd8; } /* 快速分配「戰型組合」：和同族（綠）區分 */
 .btn-teal { background-color: #20c997; }
 .btn-gray { background-color: var(--ms-surface-2); border-color: var(--ms-border-strong); color: var(--ms-text); }
-.btn-warning { background-color: #ffc107; color: #212529; } 
 
 /* [新增] 編輯按鈕樣式 (Indigo 靛青色) */
 .btn-edit { background-color: #6610f2; color: white; } 
 .btn-edit:hover { background-color: #520dc2; color: white; }
 
 /* --- 排版工具 --- */
-.header-controls, .control-row, .inventory-controls, .search-row, .add-fruit-row {
+.header-controls, .control-row, .search-row, .add-fruit-row {
     display: flex;
     justify-content: center;
     align-items: center;
@@ -327,8 +326,6 @@ table {
     margin-top: 0;
     border: none;
 }
-#overviewTable { min-width: 600px; }
-#overviewTable td { text-align: center; }
 
 th, td { padding: 12px; text-align: left; border-bottom: 1px solid var(--ms-border); }
 

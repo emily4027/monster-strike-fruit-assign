@@ -37,9 +37,6 @@
             <span id="cloudStatusText">連線中...</span>
         </div>
         
-        <!-- 錯誤訊息顯示區 -->
-        <div id="authErrorMsg" style="display: none; color: var(--ms-danger); font-size: 12px; text-align: center; margin-bottom: 10px; padding: 5px; background: var(--ms-danger-soft); border-radius: 4px;"></div>
-
         <div class="header-controls">
             
             <!-- Google 登入按鈕 (未登入時由 JS 顯示) -->
@@ -278,7 +275,7 @@
         </div>
 
         <!-- GitHub 專案連結按鈕 -->
-        <a href="https://github.com/emily4027/monster-strike-fruit-assign" target="_blank" id="github-link" rel="noopener" title="前往 GitHub 專案頁面">
+        <a href="https://github.com/emily4027/monster-strike-fruit-assign" target="_blank" rel="noopener" title="前往 GitHub 專案頁面">
             <svg aria-hidden="true" viewBox="0 0 16 16" version="1.1" data-view-component="true" style="fill: currentColor;" width="18" height="18">
                 <path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
             </svg>
@@ -474,8 +471,8 @@
     <script type="module">
         // Firebase 初始化改由工具箱共用檔提供（app、auth 與其他工具共用同一份設定）
         import { app, auth } from '/monster-strike-toolbox/shared/firebase.js';
-        import { onAuthStateChanged, signInWithCustomToken, signOut, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         const db = getFirestore(app);
         
@@ -484,31 +481,10 @@
         window.firebaseApp = app;
         window.firebaseAuth = auth;
         window.firebaseDb = db;
-        window.firebaseModules = { doc, getDoc, setDoc, deleteDoc, runTransaction, signOut, GoogleAuthProvider, signInWithPopup };
+        window.firebaseModules = { doc, getDoc, deleteDoc, runTransaction, signOut, GoogleAuthProvider, signInWithPopup };
         window.envAppId = appId;
 
         window.onAuthStateChanged = onAuthStateChanged;
-        window.signInWithCustomToken = signInWithCustomToken;
-
-        const initAuth = async () => {
-          const errorDiv = document.getElementById('authErrorMsg');
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            try {
-              await signInWithCustomToken(auth, __initial_auth_token);
-            } catch (e) {
-              console.error("Custom token login failed:", e);
-              if (errorDiv) {
-                  const errorCode = e.code || "unknown error";
-                  errorDiv.style.display = 'block';
-                  errorDiv.innerHTML = `<strong>❌ 登入失敗：</strong> 雲端連線被拒絕 (${errorCode})<br>請重新登入工具箱主站，或檢查 Firebase 專案設定。`;
-              }
-            }
-          } else {
-             console.log("No auth token provided, remaining offline.");
-          }
-        };
-        initAuth();
-
     </script>
 
     <script src="/monster-strike-gacha-data/pools.js"></script>

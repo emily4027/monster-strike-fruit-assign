@@ -495,7 +495,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const value = field === 'recordName' ? state.recordName : JSON.stringify(state[field]);
             store.set(getLocalKey(field), value);
         });
-        if (currentSlot === 'default') store.set(LEGACY_INVENTORY_KEY, JSON.stringify({})); // 舊版相容
         store.set(LAST_SELECTED_SLOT_KEY, currentSlot);
     }
 
@@ -1061,8 +1060,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 存檔清單有變動時呼叫：雲端清單寫回雲端，本機清單寫入 localStorage
     async function persistSlotList() {
         if (slotSource !== 'cloud') {
-            store.set(LOCAL_SLOT_LIST_KEY, JSON.stringify(slotList));
-            return true;
+            return store.set(LOCAL_SLOT_LIST_KEY, JSON.stringify(slotList));
         }
         cacheCloudSlotList();
         if (!(isCloudMode && currentUser && db && cloudSlotListSynced)) return true;
@@ -1252,22 +1250,65 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // SLOT_CREATE_BEGIN
+    // 新增存檔並切換過去。存檔清單要先寫成功才切換，避免留下「有內容但清單裡找不到」的存檔；
+    // 清單寫入失敗時讓使用者重試 (同一個 ID，重試不會多出存檔)，放棄就從清單拿掉。
+    // 回傳 'ok' | 'cancelled' (使用者取消) | 'list-failed' (清單寫不進去，放棄重試) | 'interrupted' (期間登入狀態變了)
+    async function createSlot(newSlotId) {
+        const epoch = authEpoch;
+        // 先確認目前的修改已存好；取消就什麼都不新增
+        const outcome = await ensureSaved('新增存檔');
+        if (outcome === 'cancelled') return 'cancelled';
+        if (epoch !== authEpoch) return 'interrupted';
+        const discardRev = outcome === 'discard' ? editRev : null;
+
+        const dropFromList = () => {
+            slotList = slotList.filter((id) => id !== newSlotId);
+            // 回應遺失時雲端清單可能已有這個空存檔：當作這台看過再刪掉，三方合併才會把它拿掉
+            if (!slotListBase.ids.includes(newSlotId)) slotListBase = { ...slotListBase, ids: [...slotListBase.ids, newSlotId] };
+            return persistSlotList();
+        };
+        slotList.push(newSlotId);
+        while (!(await persistSlotList())) {
+            if (epoch !== authEpoch) return 'interrupted';
+            const retry = await customConfirm(
+                '存檔清單寫入失敗，新的存檔還沒有新增。請檢查網路或這台裝置的儲存空間，按「確認」再試一次，按「取消」就不新增。',
+                '⚠️ 存檔清單寫入失敗'
+            );
+            if (epoch !== authEpoch) return 'interrupted';
+            if (!retry) {
+                await dropFromList();
+                return 'list-failed';
+            }
+        }
+        if (epoch !== authEpoch) return 'interrupted';
+        if (!slotList.includes(newSlotId)) slotList.push(newSlotId);   // 同時有另一次清單合併換掉了 slotList
+        renderSlotOptions();
+
+        // 清單寫好才放棄未上傳的修改；期間又有新修改時不放棄，由切換存檔再問一次
+        if (discardRev !== null && discardRev === editRev) discardUnsaved();
+        if (!(await changeSlotCore(newSlotId))) {
+            if (epoch !== authEpoch) return 'interrupted';
+            await dropFromList();
+            renderSlotOptions();
+            return 'cancelled';
+        }
+        return epoch === authEpoch && currentSlot === newSlotId ? 'ok' : 'interrupted';
+    }
+    // SLOT_CREATE_END
+
+    const SLOT_CREATE_FAILED = {
+        'list-failed': '沒有新增存檔：存檔清單寫入失敗，請檢查網路或這台裝置的儲存空間後再試一次。',
+        interrupted: '沒有新增存檔：登入狀態變了，請重新操作。'
+    };
+
     async function addSlot() {
         if (slotOpBusy || blockedByAuth()) return;
         slotOpBusy = true;
         try {
-            // 先確認目前的修改已存好；取消就什麼都不新增
-            const outcome = await ensureSaved('新增存檔');
-            if (outcome === 'cancelled') return;
-            if (outcome === 'discard') discardUnsaved();
-
-            const newSlotId = `slot_${Date.now()}`;
-            slotList.push(newSlotId);
-            await persistSlotList();
-            renderSlotOptions();
-
-            await changeSlotCore(newSlotId);
-            customAlert('已新增空白存檔。');
+            const result = await createSlot(`slot_${Date.now()}`);
+            if (result === 'ok') customAlert('已新增空白存檔。');
+            else if (SLOT_CREATE_FAILED[result]) customAlert(SLOT_CREATE_FAILED[result]);
         } finally {
             slotOpBusy = false;
         }
@@ -1341,7 +1382,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await changeSlotCore('default', { skipSave: true });
         customAlert(listSaved
             ? `已刪除「${slotName}」。`
-            : `已刪除「${slotName}」的資料，但雲端存檔清單更新失敗，其他裝置可能仍會看到這個（已清空的）存檔。`);
+            : `已刪除「${slotName}」的資料，但${useCloud ? '雲端' : ''}存檔清單更新失敗，${useCloud ? '其他裝置' : '重新整理後'}可能仍會看到這個（已清空的）存檔。`);
     }
 
 
@@ -2327,7 +2368,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // 「虹夏*3、麒麟兒*2」→ [{ name: '虹夏', count: 3 }, { name: '麒麟兒', count: 2 }]
     //   也支援「2新春」(數字在前) 與「杏子α、*2」(上一隻 ×2)；
     //   「3抽」「11顆」「無」和單獨的數字不是角色，會略過
+    // GACHA_PARSE_BEGIN
     const GACHA_NOT_CHARACTER = /^(?:[\d?？]+\s*抽|\d+\s*顆|\d+|無)$/;
+    const parseCount = (text) => Math.min(parseInt(text, 10), Number.MAX_SAFE_INTEGER);   // 數量照實讀，不截斷
     function parseGachaCharacters(notes) {
         const counts = new Map();
         let last = '';
@@ -2341,27 +2384,34 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const bare = p.match(/^[*xX×](\d+)$/);   // 單獨的「*2」：上一隻角色 ×2
             if (bare) {
-                if (last) counts.set(last, counts.get(last) + Math.min(parseInt(bare[1], 10), 99) - 1);
+                if (last) counts.set(last, counts.get(last) + parseCount(bare[1]) - 1);
                 return;
             }
 
             const m = p.match(/^(.+?)(?:[ *xX×]+(\d+)[隻體]?|(\d+)[隻體])?$/);
             if (!m) return;
             let name = m[1].trim();
-            let count = parseInt(m[2] || m[3] || '1', 10);
+            let count = parseCount(m[2] || m[3] || '1');
             // 數字在前：「2新春」= 新春 ×2 (「8號」這種一個字的不算)
             const lead = !m[2] && !m[3] && name.match(/^(\d+)(\D{2,}.*)$/);
             if (lead) {
-                count = parseInt(lead[1], 10);
+                count = parseCount(lead[1]);
                 name = lead[2].trim();
             }
-            count = Math.min(count, 99);
             if (!name || count <= 0) return;
             counts.set(name, (counts.get(name) || 0) + count);
             last = name;
         });
         return [...counts].map(([name, count]) => ({ name, count }));
     }
+
+    // 待匯入每隻角色一列：同一筆紀錄的同一隻一次最多列 99 列，其餘記在最後一列的 more，處理完這批再列
+    const PENDING_BATCH = 99;
+    function pendingBatch(left) {
+        const rows = Math.min(Math.max(0, left), PENDING_BATCH);
+        return { rows, more: Math.max(0, left) - rows };
+    }
+    // GACHA_PARSE_END
 
     // 登入時讀抽卡統計的雲端紀錄，未登入時讀這台電腦上的紀錄
     async function loadGachaRecords() {
@@ -2416,8 +2466,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const trashCount = entry ? entry.trashed : 0;
                 linked.forEach((link) => imported.push({ record, rid, name, link }));
                 for (let i = 0; i < trashCount; i++) trashed.push({ record, rid, name });
-                const left = Math.max(0, count - linked.length - trashCount);
-                for (let i = 0; i < left; i++) pending.push({ record, rid, name, action: 'skip', suggest: '', newName: '', rename: null });
+                const { rows, more } = pendingBatch(count - linked.length - trashCount);
+                for (let i = 0; i < rows; i++) pending.push({ record, rid, name, action: 'skip', suggest: '', newName: '', rename: null, more: i === rows - 1 ? more : 0 });
             });
         });
         gachaImport.pending = pending;
@@ -2435,16 +2485,22 @@ document.addEventListener('DOMContentLoaded', () => {
         gachaImport.pending.forEach((row) => {
             if (onlyRids && !onlyRids.has(row.rid) && row.action.startsWith('link:')) claimed.add(row.action.slice(5));
         });
+        // 拿掉註記的名字 → 角色 (主力在前)，名稱有註記也算同名：「虹夏(同族)」= 「虹夏」
+        const byPlain = new Map();
+        let maxNumber = 99;
+        ['main', 'storage'].forEach((t) => charList(t).forEach((name) => {
+            const plain = stripTag(name);
+            if (!byPlain.has(plain)) byPlain.set(plain, []);
+            byPlain.get(plain).push(linkKey(t, name));
+            const number = plain.match(/-(\d{1,4})$/);
+            if (number) maxNumber = Math.max(maxNumber, Number(number[1]));
+        }));
         const suggestFor = (row) => {
-            for (let k = 1; k < 100; k++) {
-                const n = numberedName(row.name, k);
-                // 名稱有註記也算同名：「虹夏(同族)」= 「虹夏」
-                for (const t of ['main', 'storage']) {
-                    const c = charList(t).find((name) => stripTag(name) === n && !linked.has(linkKey(t, name)) && !claimed.has(linkKey(t, name)));
-                    if (c) {
-                        claimed.add(linkKey(t, c));
-                        return `link:${linkKey(t, c)}`;
-                    }
+            for (let k = 1; k <= maxNumber; k++) {
+                const key = (byPlain.get(numberedName(row.name, k)) || []).find((c) => !linked.has(c) && !claimed.has(c));
+                if (key) {
+                    claimed.add(key);
+                    return `link:${key}`;
                 }
             }
             return 'add:main';
@@ -2734,7 +2790,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderGachaImport() {
-        $('giCountPending').textContent = gachaImport.pending.length;
+        $('giCountPending').textContent = gachaImport.pending.reduce((sum, row) => sum + 1 + row.more, 0);
         $('giCountImported').textContent = gachaImport.imported.length;
         $('giCountTrash').textContent = gachaImport.trashed.length;
         document.querySelectorAll('.gi-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.giTab === gachaImport.tab));
@@ -2758,7 +2814,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (gachaImport.tab === 'pending') {
                 return `<div class="gi-row">${name}
                     <select class="gi-action" data-index="${index}">${gachaActionOptionsHtml(row, linked)}</select>
-                    <span class="gi-result" data-result="${index}">${escapeHtml(gachaActionResult(row))}</span></div>`;
+                    <span class="gi-result" data-result="${index}">${escapeHtml(gachaActionResult(row))}</span></div>`
+                    + (row.more ? `<div class="gi-row"><span class="gi-result">另有 ${row.more} 隻同名角色，處理完上面這批後會繼續列出</span></div>` : '');
             }
             if (gachaImport.tab === 'imported') {
                 return `<div class="gi-row">${name}<span class="gi-result">→ ${nameHtml(row.link.n)}${row.link.t === 'storage' ? '（倉庫）' : ''}</span>
@@ -2783,7 +2840,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 months.push(entry);
             }
             entry.groups.push(group);
-            entry.count += group.items.length;
+            entry.count += group.items.reduce((sum, { row }) => sum + 1 + (row.more || 0), 0);
         });
         const openKey = (month) => `${gachaImport.tab}|${month}`;
         // 每個分頁第一次顯示時，只展開最新的月份
@@ -3896,22 +3953,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // 另存成新存檔：新增存檔後切換過去並寫入資料 (存檔名稱沿用資料裡的紀錄名稱；
     // 「存檔 2」這種預設名稱不沿用，讓新存檔照順序編號)
     const isDefaultSlotName = (name) => /^存檔 \d+( \(預設\))?$/.test(name || '');
-    // 回傳 true 代表已新增；false 代表使用者在「儲存失敗」的選擇視窗取消了，什麼都沒新增
+    // 回傳 createSlot 的結果；'ok' 才代表已新增並寫入資料
     async function importAsNewSlot(data, fallbackName) {
         if (isDefaultSlotName(fallbackName)) fallbackName = '';
-        // 先確認目前的修改已存好，再新增存檔 (取消就不新增)
-        const outcome = await ensureSaved('新增存檔');
-        if (outcome === 'cancelled') return false;
-        if (outcome === 'discard') discardUnsaved();
-
-        const newSlotId = `slot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        slotList.push(newSlotId);
-        await persistSlotList();
-        renderSlotOptions();
-        await changeSlotCore(newSlotId);
+        const result = await createSlot(`slot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+        if (result !== 'ok') return result;
         applyData({ ...data, recordName: data.recordName || fallbackName || '' });
         commit();
-        return true;
+        return 'ok';
     }
 
     // 載入備份：整段流程占用存檔操作鎖，載入期間不能切換 / 新增 / 刪除存檔
@@ -3941,14 +3990,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (picked.length > 1) {
             let added = 0;
+            let result = 'ok';
             for (const { name, data } of picked) {
-                if (!(await importAsNewSlot(data, name))) break;
+                result = await importAsNewSlot(data, name);
+                if (result !== 'ok') break;
                 added++;
             }
             if (added === picked.length) return customAlert(`已新增 ${added} 個存檔。`);
+            if (result === 'cancelled') {
+                return customAlert(added > 0
+                    ? `只新增了 ${added} 個存檔，其餘 ${picked.length - added} 個因為取消而沒有新增。`
+                    : '已取消，沒有新增任何存檔。');
+            }
             return customAlert(added > 0
-                ? `只新增了 ${added} 個存檔，其餘 ${picked.length - added} 個因為取消而沒有新增。`
-                : '已取消，沒有新增任何存檔。');
+                ? `只新增了 ${added} 個存檔，其餘 ${picked.length - added} 個沒有新增（${result === 'list-failed' ? '存檔清單寫入失敗' : '登入狀態變了'}）。再載入一次備份時，請只選還沒新增的存檔。`
+                : SLOT_CREATE_FAILED[result]);
         }
 
         const [{ name, data }] = picked;
@@ -3961,7 +4017,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (mode === null) return;
 
         if (mode === 'new') {
-            if (!(await importAsNewSlot(data, name))) return;
+            const result = await importAsNewSlot(data, name);
+            if (SLOT_CREATE_FAILED[result]) return customAlert(SLOT_CREATE_FAILED[result]);
+            if (result !== 'ok') return;
             return customAlert(`已另存成新存檔：${slotLabelOf(currentSlot)}`);
         }
 
