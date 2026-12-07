@@ -391,6 +391,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return unit ? display(unit.name) + characterSuffix(unit) : '找不到角色（' + id + '）';
     };
     const characterText = (id) => characterLabel(id, nameText);
+    function matchesCharacter(id, query) {
+        if (ownedSlot.matchesUnitName(characterLabel(id), query)) return true;
+        const name = ownedSlot.isOwned(state) ? ownedUnits.get(id)?.name : id;
+        return !!name && ownedSlot.matchesUnitName(name, query, nameDisplay?.characterNames);
+    }
 
     // 轉移狀態
     let currentTransfer = { sourceType: '', sourceIndex: -1, fruitName: '' };
@@ -3673,7 +3678,7 @@ document.addEventListener('DOMContentLoaded', () => {
         DOM.characterListUl.innerHTML = '';
         DOM.characterCount.textContent = state.characters.length;
         const filtered = searchTerm
-            ? state.characters.filter((n) => characterLabel(n).toLowerCase().includes(searchTerm.toLowerCase()))
+            ? state.characters.filter((n) => matchesCharacter(n, searchTerm))
             : state.characters;
 
         if (filtered.length === 0) {
@@ -3728,7 +3733,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let targets = state.storageCharacters;
         if (term) {
             targets = targets.filter((name) => {
-                if (characterLabel(name).toLowerCase().includes(term)) return true;
+                if (matchesCharacter(name, term)) return true;
                 const assigned = state.storageAssignments[name] || [];
                 return assigned.some((f) => f && f.toLowerCase().includes(term));
             });
@@ -3840,7 +3845,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (shouldHideCompleted) targetChars = targetChars.filter((charName) => !isCharacterCompleted(charName));
         if (shouldFilter && searchTerm) {
             targetChars = targetChars.filter((name) => {
-                if (characterLabel(name).toLowerCase().includes(searchTerm)) return true;
+                if (matchesCharacter(name, searchTerm)) return true;
                 const assigned = state.fruitAssignments[name] || [];
                 return assigned.some((fruit) => fruit && fruit.toLowerCase().includes(searchTerm));
             });
@@ -3957,7 +3962,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const term = DOM.searchInput.value.trim().toLowerCase();
         const currentVal = DOM.presetCharacterSelect.value;
         DOM.presetCharacterSelect.innerHTML = '<option value="">選擇角色</option>';
-        const searchFiltered = term ? filtered.filter((n) => characterLabel(n).toLowerCase().includes(term)) : filtered;
+        const searchFiltered = term ? filtered.filter((n) => matchesCharacter(n, term)) : filtered;
         searchFiltered.forEach((n) => addNameOption(DOM.presetCharacterSelect, n, () => characterText(n)));
         if (searchFiltered.includes(currentVal)) DOM.presetCharacterSelect.value = currentVal;
         else if (searchFiltered.length === 1) DOM.presetCharacterSelect.value = searchFiltered[0];
@@ -4797,7 +4802,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     continue;
                 }
                 const unit = ownedUnits.get(row.firstElementChild.value);
-                row.hidden = !unit || ![unit.name, nameText(unit.name)].some((name) => ownedSlot.matchesUnitName(name, search.value));
+                row.hidden = !unit || !(ownedSlot.matchesUnitName(unit.name, search.value, nameDisplay?.characterNames)
+                    || ownedSlot.matchesUnitName(nameText(unit.name), search.value));
                 if (!row.hidden) visible++;
             }
             if (title) title.hidden = visible === 0;

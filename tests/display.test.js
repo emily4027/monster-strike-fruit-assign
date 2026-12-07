@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createNameDisplay } = require('../display.js');
 const { DATA_FIELDS } = require('../storage.js');
+const { matchesUnitName } = require('../owned-slot.js');
 const pools = require('../../monster-strike-gacha-data/pools.js');
 
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +15,7 @@ const ROSTER = {
         { id: 1, name: '莫比烏斯', forms: [{ form: '獸神化', name: '夢世界的「掌握者」 莫比烏斯' }, { form: '真獸神化', tr: '夢之王 莫比烏斯' }] },
         { id: 2, name: '惡意', forms: [{ form: '獸神化', name: '<img src=x onerror="a()">' }] },
         { id: 3, name: '亞森', forms: [] },
-        { id: 4, name: '聖女貞德', forms: [{ form: '獸神化', name: '救世之大聖女 貞德' }, { form: '真獸神化', tr: '貞德・真' }] }
+        { id: 4, name: '聖女貞德', aliases: ['Jeanne'], forms: [{ form: '獸神化', name: '救世之大聖女 貞德' }, { form: '真獸神化', tr: '貞德・真' }] }
     ]
 };
 function make(mode = 'final', lib = pools, roster = ROSTER) {
@@ -68,6 +69,25 @@ test('pools.js 沒載入、舊版沒有函式、名冊沒讀到：和原本完�
     assert.deepEqual(make('final', old).modes, []);
     assert.deepEqual(make('final', null).modes, []);
     assert.equal(make('final', null).readMode(() => 'final'), false);
+});
+
+test('角色搜尋：本名、形態和別名可互搜，保留註記與常駐名稱的搜尋', () => {
+    const d = make('base');
+    const matches = (name, query) => matchesUnitName(name, query, d.characterNames);
+    assert.equal(matches('聖女貞德', '救世之大聖女 貞德'), true);
+    assert.equal(matches('救世之大聖女貞德-2(同族)', '聖女貞德'), true);
+    assert.equal(matches('救世之大聖女貞德-2(同族)', ' jeanne '), true);
+    assert.equal(matches('救世之大聖女貞德-2(同族)', '同族'), true);
+    assert.equal(matches('一休-2(同族)', '一休'), true);
+    assert.equal(matches('一休', '聖德太子'), false);
+    assert.equal(matches('一休', '聖女貞德'), false);
+});
+
+test('pools.js 有角色查詢但尚無搜尋名稱函式，沿用原名搜尋', () => {
+    const d = make('獸神化', { ...pools, characterNames: undefined });
+    assert.equal(d.shownName('聖女貞德').name, '救世之大聖女 貞德');
+    assert.equal(matchesUnitName('聖女貞德', '聖女貞德', d.characterNames), true);
+    assert.equal(matchesUnitName('聖女貞德', '救世之大聖女', d.characterNames), false);
 });
 
 test('名冊裡的名稱與自訂名稱都跳脫', () => {

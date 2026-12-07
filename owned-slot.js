@@ -202,7 +202,11 @@
             return [row.id, row.source ? label + '（' + row.source + (number ? ' #' + number.slice(1) : '') + '）' : label];
         }));
     }
-    const matchesUnitName = (name, query) => name.toLowerCase().includes(query.trim().toLowerCase());
+    function matchesUnitName(name, query, namesOf) {
+        const term = query.trim().toLowerCase();
+        return name.toLowerCase().includes(term)
+            || (namesOf?.(name) || []).some((candidate) => candidate.toLowerCase().includes(term));
+    }
 
     function groupUnits(data, units) {
         const added = new Set([...data.units, ...data.storageUnits]);

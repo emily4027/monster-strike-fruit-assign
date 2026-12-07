@@ -45,6 +45,7 @@
             modeKey: ready ? lib.NAME_MODE_KEY : null,
             hasRoster: () => !!index,
             getMode: () => mode,
+            characterNames: (name) => lib?.characterNames?.(index, name) ?? [name],
             setRoster(roster) { index = ready && roster ? lib.buildCharacterIndex(roster) : null; },
             // get：讀設定的函式 (key → 字串或 null)。回傳模式有沒有變
             readMode(get) {
