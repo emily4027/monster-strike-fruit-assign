@@ -2807,9 +2807,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }).join('');
     }
 
-    const gachaCloudRef = () => {
+    const gachaCloudRef = (uid = currentUser.uid) => {
         const { doc } = window.firebaseModules;
-        return doc(db, ...gachaRecordsPath(currentUser.uid));
+        return doc(db, ...gachaRecordsPath(uid));
     };
 
     // 改寫抽卡統計的雲端紀錄：所有帳號中寫成 oldName 的角色都改成 newName。
@@ -4250,7 +4250,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const ref = (name) => getOwnedDocRef(uid, name);
         const transact = (work) => runTransaction(db, async (tx) => {
             checkOwnedContext(context);
-            if (beforeTransaction) await beforeTransaction(tx);
+            const finish = await beforeTransaction?.(tx);
             const result = await work({
                 async get(name) {
                     const snap = await tx.get(ref(name));
@@ -4263,6 +4263,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             });
             checkOwnedContext(context);
+            finish?.();
             return result;
         });
         return O.createCloudStore({
@@ -4543,7 +4544,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function updateOwned(edit, afterSave) {
+    async function updateOwned(edit, afterSave, rewriteDraw) {
         if (editDisabled() || !ownedSlot.isOwned(state)) return false;
         const context = ownedContext;
         const slotContext = editContext();
@@ -4556,11 +4557,14 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         try {
             const now = Date.now();
-            const roster = await enqueueOwned(context, () => context.store.update((latest) => {
-                check();
-                if (!ownedSlot.activeAccount(latest, accountId)) throw new Error('找不到綁定的持有帳號。');
-                return edit(latest, accountId, now);
-            }));
+            const roster = await enqueueOwned(context, () => {
+                const store = rewriteDraw ? ownedStoreWithDrawRename(context, rewriteDraw) : context.store;
+                return store.update((latest) => {
+                    check();
+                    if (!ownedSlot.activeAccount(latest, accountId)) throw new Error('找不到綁定的持有帳號。');
+                    return edit(latest, accountId, now);
+                });
+            });
             check();
             context.roster = roster;
             if (context.uid) ownedChannel?.postMessage(context.key);
@@ -4624,6 +4628,88 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function renameDrawRecord(records, from, name, renameName) {
+        if (!Array.isArray(records)) throw new Error('抽卡紀錄格式錯誤。');
+        const index = records.findIndex((row) => row && String(row.id) === from.rid);
+        if (index < 0) throw new Error('找不到這隻角色的抽卡紀錄。');
+        const record = records[index];
+        const notes = window.GachaNotes.renameOneCharacter(record.notes, record.tag, from.name, name, renameName);
+        if (notes === record.notes) return records;
+        const next = records.slice();
+        next[index] = { ...record, notes };
+        return next;
+    }
+
+    function ownedStoreWithDrawRename(context, rewriteDraw) {
+        if (context.uid) {
+            const ref = gachaCloudRef(context.uid);
+            return cloudOwnedStore(context, async (tx) => {
+                const snap = await tx.get(ref);
+                if (!snap.exists()) throw new Error('找不到雲端抽卡紀錄。');
+                const records = snap.data().records;
+                const updated = rewriteDraw(records);
+                // 先驗證並更新持有清單，再一起提交兩份資料。
+                if (updated !== records) return () => tx.set(ref, {
+                    records: updated, version: nextVersion(snap), lastUpdated: new Date()
+                }, { merge: true });
+            });
+        }
+
+        return O.createLocalStore({
+            locks: navigator.locks,
+            storage: {
+                ...ownedStorage,
+                setItem(key, value) {
+                    checkOwnedContext(context);
+                    const raw = localStorage.getItem(GACHA_LOCAL_KEY);
+                    if (raw === null) throw new Error('找不到本機抽卡紀錄。');
+                    let records;
+                    try { records = JSON.parse(raw); }
+                    catch { throw new Error('本機抽卡紀錄格式錯誤。'); }
+                    const updated = rewriteDraw(records);
+                    const written = updated !== records ? JSON.stringify(updated) : null;
+                    if (written !== null) localStorage.setItem(GACHA_LOCAL_KEY, written);
+                    try {
+                        ownedStorage.setItem(key, value);
+                    } catch (error) {
+                        try {
+                            if (written !== null && localStorage.getItem(GACHA_LOCAL_KEY) === written) {
+                                localStorage.setItem(GACHA_LOCAL_KEY, raw);
+                            }
+                        } catch (rollbackError) {
+                            throw new Error('持有清單寫入失敗，也無法還原本機抽卡紀錄：' + rollbackError.message);
+                        }
+                        throw error;
+                    }
+                }
+            }
+        });
+    }
+
+    function editOwnedUnit(data, accountId, unit, { name, cid, tags, syncDraw, renameName, now }) {
+        const latest = data.units[accountId]?.find((item) => item.id === unit.id);
+        if (!latest || !sameContent(latest, unit, ['name', 'tags', 'from'])) {
+            throw new Error('角色名稱、註記或抽卡來源已在其他工具變更，請重新操作。');
+        }
+        const next = O.setUnitTags(data, accountId, unit.id, tags, now);
+        if (name === latest.name) return next;
+        const source = {};
+        if (syncDraw) {
+            const target = renameName(name);
+            let maxK = 0;
+            for (const list of Object.values(data.units)) {
+                for (const other of list) {
+                    if (other !== latest && other.from?.rid === latest.from.rid && renameName(other.from.name) === target) {
+                        maxK = Math.max(maxK, other.from.k);
+                    }
+                }
+            }
+            source.fromName = name;
+            source.fromK = maxK + 1;
+        }
+        return O.renameUnit(next, accountId, unit.id, { name, cid, now, ...source });
+    }
+
     async function renameOwnedCharacter(id) {
         const unit = ownedUnits.get(id);
         if (!unit || editDisabled()) return;
@@ -4634,17 +4720,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tagsInput === null || !stillEditing(context)) return;
         const tags = tagsInput === unit.tags.join('、') ? unit.tags : tagsInput.split('、');
         const cid = name === unit.name ? unit.cid : lookupOwnedCid(name);
-        await updateOwned((data, accountId, now) => {
-            const latest = data.units[accountId]?.find((item) => item.id === id);
-            if (!latest || latest.name !== unit.name || !sameContent(latest, unit, ['tags'])) {
-                throw new Error('角色名稱或註記已在其他工具變更，請重新操作。');
-            }
-            const next = O.setUnitTags(data, accountId, id, tags, now);
-            if (name === latest.name) return next;
-            // Store 的 update 使用最新清單，改名時保留來源與角色狀態。
-            return { ...next, units: { ...next.units, [accountId]: next.units[accountId].map((item) =>
-                item.id === id ? { ...item, name, cid } : item) } };
-        });
+        let syncDraw = false;
+        if (unit.from && name !== unit.name) {
+            const confirm = customConfirm('同時修改抽卡統計紀錄？按取消則只修改持有角色。', '同步修改抽卡統計紀錄');
+            $('confirmOkBtn').focus();
+            syncDraw = await confirm;
+            if (!stillEditing(context)) return;
+        }
+        const fixes = syncDraw ? await loadCharacterRenames() : null;
+        if (!stillEditing(context)) return;
+        const renameName = (value) => window.CharacterPools?.fixCharacterName?.(fixes, value) ?? value;
+        const rewriteDraw = syncDraw ? (records) => renameDrawRecord(records, unit.from, name, renameName) : undefined;
+        await updateOwned((data, accountId, now) => editOwnedUnit(data, accountId, unit,
+            { name, cid, tags, syncDraw, renameName, now }), undefined, rewriteDraw);
     }
 
     async function openOwnedJoin() {
