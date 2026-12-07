@@ -4772,8 +4772,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const firstMonth = [...months].find(([month, records]) => /^\d/.test(month)
             && records.some(({ units }) => units.some(({ id }) => !searchable.has(id))))?.[0];
         const trashTitle = '角色垃圾桶';
-        const trashRecords = [...ownedSlot.joinMonths(groups.trashed, context.drawDates).values()].flat();
-        months.set(trashTitle, trashRecords);
+        const trashMonths = ownedSlot.joinMonths(groups.trashed, context.drawDates);
+        const missingDates = '讀不到抽卡日期';
+        const hasMissingDates = months.has(missingDates) || trashMonths.has(missingDates);
+        months.set(trashTitle, [...trashMonths.values()].flat());
         const orderedUnits = [...months.values()].flatMap((records) => records.flatMap(({ units }) => units));
         const labels = new Map([...months.values()].flatMap((records) =>
             records.flatMap(({ units }) => [...ownedSlot.joinUnitLabels(units, nameText)])));
@@ -4782,6 +4784,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const list = $('ownedJoinList');
         $('ownedJoinTitle').textContent = `加入角色到「${slotLabelOf(currentSlot)}」存檔`;
         $('ownedJoinAccount').textContent = `從帳號「${account.name}」的角色中挑選`;
+        $('ownedJoinDatesNotice').hidden = !hasMissingDates;
         const search = $('ownedJoinSearch');
         const selectedOnly = $('ownedJoinSelectedOnly');
         const mainButton = $('ownedJoinMain');
@@ -4826,7 +4829,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>`;
             }).join('') || '<p class="gi-empty">沒有符合的角色</p>';
         };
-        search.oninput = selectedOnly.onchange = render;
+        search.oninput = selectedOnly.onchange = () => {
+            render();
+            list.scrollTop = 0;
+        };
         list.onclick = (event) => {
             const button = event.target.closest('.gi-month-title');
             if (!button || search.value.trim() || selectedOnly.checked) return;
@@ -4834,7 +4840,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (expanded.has(month)) expanded.delete(month);
             else expanded.add(month);
             const index = [...list.querySelectorAll('.gi-month-title')].indexOf(button);
+            const scrollTop = list.scrollTop;
             render();
+            list.scrollTop = scrollTop;
             list.querySelectorAll('.gi-month-title')[index].focus({ preventScroll: true });
         };
         list.onchange = ({ target }) => {

@@ -502,6 +502,7 @@ tr.row-completed td:first-child {
 #ownedJoinModal .modal-header { flex-shrink: 0; }
 #ownedJoinModal .close-modal { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
 #ownedJoinAccount { margin: 0 0 8px; color: var(--ms-text-muted); }
+#ownedJoinDatesNotice { margin: 0 0 8px; color: var(--ms-text-muted); font-size: 13px; }
 #ownedJoinSearch { width: 100%; box-sizing: border-box; min-height: 44px; margin-bottom: 8px; flex-shrink: 0; }
 #ownedJoinList { min-height: 0; max-height: none; overscroll-behavior: contain; }
 #ownedJoinList .gi-month-title,
@@ -518,6 +519,9 @@ tr.row-completed td:first-child {
 .owned-join-footer .modal-footer { margin-top: 0; flex-wrap: wrap; }
 .owned-join-footer .btn { min-height: 44px; }
 .owned-join-footer p { color: var(--ms-text-muted); font-size: 13px; margin: 8px 0 0; }
+@media (max-height: 560px), (orientation: landscape) and (pointer: coarse) {
+    .owned-join-footer p { display: none; }
+}
 .gi-empty { color: var(--ms-text-faint); text-align: center; padding: 20px 0; }
 .btn-small { padding: 4px 10px; font-size: 12px; }
 .choice-buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 15px; }

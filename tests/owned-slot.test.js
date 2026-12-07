@@ -145,31 +145,37 @@ test('待加入合併有來源與無來源角色，已加入及垃圾桶各自�
     });
 });
 
-test('加入視窗保留被搜尋藏起來的勾選，送出依月份清單順序', async () => {
-    const units = [unit('u_old', { name: '拉姆', from }), unit('u_new', { from: { ...from, rid: '2' } })];
+async function openJoinFixture(units, drawDates) {
     const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
     const start = source.indexOf('    async function openOwnedJoin()');
     const end = source.indexOf('\n    }', start) + '\n    }'.length;
+    const escapeStart = source.indexOf('    const escapeHtml =');
+    const escapeEnd = source.indexOf('\n', source.indexOf('}[c]));', escapeStart));
     const elements = new Map();
     const $ = (id) => {
         if (!elements.has(id)) elements.set(id, {});
         return elements.get(id);
     };
     let sent;
-    const open = vm.runInNewContext(source.slice(start, end) + '\nopenOwnedJoin', {
+    const open = vm.runInNewContext(source.slice(escapeStart, escapeEnd) + '\n' +
+        source.slice(start, end) + '\nopenOwnedJoin', {
         $, ownedSlot: slotApi, state: slotApi.empty('a_one'), currentSlot: '存檔',
-        ownedContext: {
-            roster: { units: { a_one: units } },
-            drawDates: new Map([['1', { date: '2023-09-01' }], ['2', { date: '2023-10-01' }]])
-        },
+        ownedContext: { roster: { units: { a_one: units } }, drawDates },
         ownedAccount: () => account('a_one', { name: '測試帳號' }), editContext: () => ({}),
         refreshOwnedStore: async () => {}, refreshOwnedDates: async () => {}, stillEditing: () => true,
-        slotLabelOf: String, nameText: String, nameDisplay: null, escapeHtml: String, toggleModal: () => {},
+        slotLabelOf: String, nameText: String, nameDisplay: null, toggleModal: () => {},
         customAlert: assert.fail,
         updateOwned: async (_, after) => { after(units); return true; },
         addOwnedToSlot: (_, ids) => { sent = Array.from(ids); }
     });
     await open();
+    return { $, sent: () => sent };
+}
+
+test('加入視窗保留被搜尋藏起來的勾選，送出依月份清單順序', async () => {
+    const units = [unit('u_old', { name: '拉姆', from }), unit('u_new', { from: { ...from, rid: '2' } })];
+    const { $, sent } = await openJoinFixture(units,
+        new Map([['1', { date: '2023-09-01' }], ['2', { date: '2023-10-01' }]]));
     const list = $('ownedJoinList');
     const search = $('ownedJoinSearch');
     const selectedOnly = $('ownedJoinSelectedOnly');
@@ -195,7 +201,51 @@ test('加入視窗保留被搜尋藏起來的勾選，送出依月份清單順�
     assert.doesNotMatch(list.innerHTML, /value="u_old"/);
     assert.equal($('ownedJoinCount').textContent, '已選 2 隻');
     await $('ownedJoinMain').onclick();
-    assert.deepEqual(sent, ['u_new', 'u_old']);
+    assert.deepEqual(sent(), ['u_new', 'u_old']);
+});
+
+test('加入視窗會跳脫角色名稱中的 HTML', async () => {
+    const { $ } = await openJoinFixture([unit('u_markup', { name: '<b>拉姆</b>', from })],
+        new Map([['1', { date: '2023-09-01' }]]));
+    assert.match($('ownedJoinList').innerHTML, /&lt;b&gt;拉姆&lt;\/b&gt;/);
+    assert.doesNotMatch($('ownedJoinList').innerHTML, /<b>/);
+});
+
+test('加入視窗可收合及重新展開月份，並還原清單捲動位置', async () => {
+    const { $ } = await openJoinFixture([unit('u_one', { from })], new Map([['1', { date: '2023-09-01' }]]));
+    const list = $('ownedJoinList');
+    let html = list.innerHTML;
+    Object.defineProperty(list, 'innerHTML', {
+        get: () => html,
+        set: (value) => { html = value; list.scrollTop = 0; }
+    });
+    const button = { dataset: { month: '2023-09' }, focus: () => {} };
+    list.querySelectorAll = () => [button];
+    const toggleMonth = () => list.onclick({ target: { closest: () => button } });
+
+    assert.match(html, /data-month="2023-09" aria-expanded="true"/);
+    list.scrollTop = 80;
+    toggleMonth();
+    assert.match(html, /data-month="2023-09" aria-expanded="false"/);
+    assert.doesNotMatch(html, /value="u_one"/);
+    assert.equal(list.scrollTop, 80);
+
+    toggleMonth();
+    assert.match(html, /data-month="2023-09" aria-expanded="true"/);
+    assert.match(html, /value="u_one"/);
+    assert.equal(list.scrollTop, 80);
+});
+
+test('加入視窗在有來源角色的抽卡日期缺失時顯示提示', async () => {
+    const units = [unit('u_one', { from })];
+    for (const [drawDates, hidden] of [
+        [new Map(), false],
+        [new Map([['2', { date: '2023-09-01' }]]), false],
+        [new Map([['1', { date: '2023-09-01' }]]), true]
+    ]) {
+        const { $ } = await openJoinFixture(units, drawDates);
+        assert.equal($('ownedJoinDatesNotice').hidden, hidden);
+    }
 });
 
 test('批次加入只收帳號內可用角色，移除只影響該存檔的現用欄位', () => {
