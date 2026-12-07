@@ -492,8 +492,32 @@ tr.row-completed td:first-child {
 .gi-action { max-width: 100%; min-width: 0; flex: 0 1 12em; }
 .gi-result { color: var(--ms-text-muted); font-size: 13px; flex: 1; min-width: 8em; }
 .gi-row .btn-small { margin-left: auto; }
-#ownedJoinList .gi-row[hidden] { display: none; }
-#ownedJoinSearch { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+#ownedJoinModal .modal-content {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    max-height: 85dvh;
+    overflow: hidden;
+}
+#ownedJoinModal .modal-header { flex-shrink: 0; }
+#ownedJoinModal .close-modal { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+#ownedJoinAccount { margin: 0 0 8px; color: var(--ms-text-muted); }
+#ownedJoinSearch { width: 100%; box-sizing: border-box; min-height: 44px; margin-bottom: 8px; flex-shrink: 0; }
+#ownedJoinList { min-height: 0; max-height: none; overscroll-behavior: contain; }
+#ownedJoinList .gi-month-title,
+#ownedJoinList .gi-row { box-sizing: border-box; min-height: 44px; }
+#ownedJoinList .gi-group-title,
+#ownedJoinList .gi-row span { overflow-wrap: anywhere; }
+#ownedJoinList .gi-row { flex-wrap: nowrap; cursor: pointer; }
+#ownedJoinList .gi-row small,
+#ownedJoinList .owned-join-disabled { color: var(--ms-text-muted); }
+#ownedJoinList .owned-join-disabled { cursor: default; }
+.owned-join-footer { flex-shrink: 0; border-top: 1px solid var(--ms-border); margin-top: 8px; }
+.owned-join-selection { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.owned-join-selection label { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.owned-join-footer .modal-footer { margin-top: 0; flex-wrap: wrap; }
+.owned-join-footer .btn { min-height: 44px; }
+.owned-join-footer p { color: var(--ms-text-muted); font-size: 13px; margin: 8px 0 0; }
 .gi-empty { color: var(--ms-text-faint); text-align: center; padding: 20px 0; }
 .btn-small { padding: 4px 10px; font-size: 12px; }
 .choice-buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 15px; }

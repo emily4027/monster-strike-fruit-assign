@@ -94,27 +94,108 @@ test('新增存檔失敗，只回收仍空白且沒有存檔綁定的新帳號',
     assert.equal(slotApi.trashUnboundAccount(O, populated, [], 'a_new', 3), populated);
 });
 
-test('加入角色可搜尋名稱，同名抽卡角色按日期和活動區分', () => {
-    const units = [unit('u_one', { name: '信', from }), unit('u_two', { name: '信', from: { ...from, rid: '2' } }),
-        unit('u_three', { name: '信', from: { ...from, rid: '3' } }), unit('u_four', { name: '信' })];
-    const labels = slotApi.joinUnitLabels(units, (name) => name, new Map([
-        ['1', { date: '2026-01-10', event: '某轉蛋' }], ['2', { date: '2026-02-10', event: '某轉蛋' }],
-        ['3', { date: '2026-01-10', event: '另一轉蛋' }]
+test('加入角色按月份及日期由新到舊，同日同活動的不同紀錄各自成組', () => {
+    const units = [unit('u_manual'), unit('u_one', { from }),
+        unit('u_two', { from: { ...from, rid: '2' } }), unit('u_three', { from: { ...from, rid: '3' } }),
+        unit('u_missing', { from: { ...from, rid: '4' } }), unit('u_four', { from: { ...from, rid: '5' } })];
+    const months = slotApi.joinMonths(units, new Map([
+        ['1', { date: '2023-09-01', event: '2023-09月 王者天下' }],
+        ['2', { date: '2023-10-01', event: '某轉蛋' }],
+        ['3', { date: '2023-09-01', event: '2023-09月 王者天下' }],
+        ['5', { date: '2023-09-30', event: '另一轉蛋' }]
     ]));
-    assert.deepEqual([...labels.values()], ['信（2026-01-10 某轉蛋）', '信（2026-02-10 某轉蛋）', '信（2026-01-10 另一轉蛋）', '信']);
-    assert.equal(slotApi.matchesUnitName('天手讓葉(瑪秋)', ' 瑪秋 '), true);
-    assert.equal(slotApi.matchesUnitName('Rx-78', 'rx'), true);
-    assert.equal(slotApi.matchesUnitName('信', '某轉蛋'), false);
+    assert.deepEqual([...months.keys()], ['2023-10', '2023-09', '讀不到抽卡日期', '無抽卡來源']);
+    assert.deepEqual(months.get('2023-09').map(({ rid, title }) => [rid, title]), [
+        ['5', '2023/09/30 · 另一轉蛋'], ['1', '2023/09/01 · 王者天下'], ['3', '2023/09/01 · 王者天下']
+    ]);
 });
 
-test('四區分組包含已加入的倉庫、未連接與垃圾桶', () => {
+test('活動名稱移除與抽卡日期重複的年月前綴', () => {
+    const title = (event) => slotApi.joinRecordTitle({ date: '2023-09-01', event });
+    assert.equal(title('2023年9月：王者天下'), '2023/09/01 · 王者天下');
+    assert.equal(title('2023/09月'), '2023/09/01');
+    assert.equal(title('2023-10月 回顧'), '2023/09/01 · 2023-10月 回顧');
+    assert.equal(title('2023-90天挑戰'), '2023/09/01 · 2023-90天挑戰');
+});
+
+test('組內同名角色才編號，並保留角色註記', () => {
+    const units = [unit('u_one', { name: '信', from, tags: ['合作'] }),
+        unit('u_two', { name: '信', from }), unit('u_three', { name: '王騎', from })];
+    assert.deepEqual([...slotApi.joinUnitLabels(units, (name) => name).values()],
+        ['信(合作)（第 1 隻）', '信（第 2 隻）', '王騎']);
+    assert.equal(slotApi.joinUnitLabels([units[0]], (name) => name).get('u_one'), '信(合作)');
+});
+
+test('加入角色搜尋比對原名、顯示名稱及形態別名，忽略大小寫和首尾空白', () => {
+    const character = unit('u_one', { name: 'Rx-78' });
+    const matches = (query) => slotApi.matchesJoinUnit(character, query, () => '鋼彈', () => ['白色惡魔']);
+    assert.equal(matches(' rx '), true);
+    assert.equal(matches(' 鋼彈 '), true);
+    assert.equal(matches('白色惡魔'), true);
+    assert.equal(matches('某轉蛋'), false);
+});
+
+test('待加入合併有來源與無來源角色，已加入及垃圾桶各自分組', () => {
     const data = { ...slotApi.empty('a_one'), units: ['u_main'], storageUnits: ['u_stored', 'u_trashed'] };
     const units = [unit('u_main'), unit('u_stored', { from }), unit('u_available', { from }),
         unit('u_manual'), unit('u_trashed', { from, state: 'trashed' })];
     const groups = slotApi.groupUnits(data, units);
     assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.map(({ id }) => id)])), {
-        available: ['u_available'], added: ['u_main', 'u_stored'], unlinked: ['u_manual'], trashed: ['u_trashed']
+        pending: ['u_available', 'u_manual'], added: ['u_main', 'u_stored'], trashed: ['u_trashed']
     });
+});
+
+test('加入視窗保留被搜尋藏起來的勾選，送出依月份清單順序', async () => {
+    const units = [unit('u_old', { name: '拉姆', from }), unit('u_new', { from: { ...from, rid: '2' } })];
+    const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
+    const start = source.indexOf('    async function openOwnedJoin()');
+    const end = source.indexOf('\n    }', start) + '\n    }'.length;
+    const elements = new Map();
+    const $ = (id) => {
+        if (!elements.has(id)) elements.set(id, {});
+        return elements.get(id);
+    };
+    let sent;
+    const open = vm.runInNewContext(source.slice(start, end) + '\nopenOwnedJoin', {
+        $, ownedSlot: slotApi, state: slotApi.empty('a_one'), currentSlot: '存檔',
+        ownedContext: {
+            roster: { units: { a_one: units } },
+            drawDates: new Map([['1', { date: '2023-09-01' }], ['2', { date: '2023-10-01' }]])
+        },
+        ownedAccount: () => account('a_one', { name: '測試帳號' }), editContext: () => ({}),
+        refreshOwnedStore: async () => {}, refreshOwnedDates: async () => {}, stillEditing: () => true,
+        slotLabelOf: String, nameText: String, nameDisplay: null, escapeHtml: String, toggleModal: () => {},
+        customAlert: assert.fail,
+        updateOwned: async (_, after) => { after(units); return true; },
+        addOwnedToSlot: (_, ids) => { sent = Array.from(ids); }
+    });
+    await open();
+    const list = $('ownedJoinList');
+    const search = $('ownedJoinSearch');
+    const selectedOnly = $('ownedJoinSelectedOnly');
+    const check = (value, checked) => list.onchange({ target: { type: 'checkbox', value, checked } });
+    const query = (value) => { search.value = value; search.oninput(); };
+    assert.match(list.innerHTML, /value="u_new"/);
+    assert.doesNotMatch(list.innerHTML, /value="u_old"/);
+    query('拉姆');
+    check('u_old', true);
+    query('雷姆');
+    check('u_new', true);
+    assert.doesNotMatch(list.innerHTML, /value="u_old"/);
+    selectedOnly.checked = true;
+    selectedOnly.onchange();
+    assert.match(list.innerHTML, /value="u_old" checked/);
+    check('u_old', false);
+    assert.equal($('ownedJoinMain').textContent, '加入主力（1）');
+    assert.doesNotMatch(list.innerHTML, /value="u_old"/);
+    selectedOnly.checked = false;
+    query('拉姆');
+    check('u_old', true);
+    query('');
+    assert.doesNotMatch(list.innerHTML, /value="u_old"/);
+    assert.equal($('ownedJoinCount').textContent, '已選 2 隻');
+    await $('ownedJoinMain').onclick();
+    assert.deepEqual(sent, ['u_new', 'u_old']);
 });
 
 test('批次加入只收帳號內可用角色，移除只影響該存檔的現用欄位', () => {

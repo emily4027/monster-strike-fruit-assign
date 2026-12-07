@@ -189,19 +189,55 @@
         }));
     }
 
-    function joinUnitLabels(units, displayName, draws) {
-        const rows = units.map((unit) => {
-            const draw = unit.from && draws?.get(unit.from.rid);
-            const source = [draw?.date, draw?.event].filter(Boolean).join(' ');
-            return { ...unit, name: displayName(unit.name), source };
-        });
-        const numbers = numberUnits(rows.map((row) => ({ ...row, name: JSON.stringify([row.name, row.source]) })));
+    function joinUnitLabels(units, displayName) {
+        const rows = units.map((unit) => ({ ...unit, name: displayName(unit.name) }));
+        const numbers = numberUnits(rows.map((row) => ({ ...row, tags: [] })));
         return new Map(rows.map((row) => {
             const number = numbers.get(row.id);
-            const label = row.name + (row.source ? '' : number) + unitLabel(row).slice(row.name.length);
-            return [row.id, row.source ? label + '（' + row.source + (number ? ' #' + number.slice(1) : '') + '）' : label];
+            return [row.id, unitLabel(row) + (number ? `（第 ${number.slice(1)} 隻）` : '')];
         }));
     }
+
+    function joinRecordTitle({ date, event }) {
+        let name = String(event || '').trim();
+        if (date) {
+            const [year, month] = date.split('-');
+            const prefix = new RegExp(`^${year}\\s*[-/年]\\s*0?${Number(month)}(?!\\d)\\s*月?\\s*[·:：-]?\\s*`);
+            name = name.replace(prefix, '');
+        }
+        return [date?.replaceAll('-', '/'), name].filter(Boolean).join(' · ');
+    }
+
+    function joinMonths(units, draws) {
+        const records = new Map();
+        for (const unit of units) {
+            const rid = unit.from ? String(unit.from.rid) : null;
+            if (!records.has(rid)) {
+                const draw = draws?.get(rid);
+                const date = /^\d{4}-(?:0[1-9]|1[0-2])-\d{2}$/.test(draw?.date) ? draw.date : '';
+                records.set(rid, { rid, date, title: joinRecordTitle({ date, event: draw?.event }), units: [] });
+            }
+            records.get(rid).units.push(unit);
+        }
+        const months = new Map();
+        for (const record of [...records.values()].sort((a, b) => b.date.localeCompare(a.date))) {
+            const month = record.date.slice(0, 7) || (record.rid === null ? '無抽卡來源' : '讀不到抽卡日期');
+            if (!months.has(month)) months.set(month, []);
+            months.get(month).push(record);
+        }
+        if (months.has('無抽卡來源')) {
+            const unlinked = months.get('無抽卡來源');
+            months.delete('無抽卡來源');
+            months.set('無抽卡來源', unlinked);
+        }
+        return months;
+    }
+
+    function matchesJoinUnit(unit, query, displayName, namesOf) {
+        return matchesUnitName(unit.name, query, namesOf)
+            || matchesUnitName(displayName(unit.name), query);
+    }
+
     function matchesUnitName(name, query, namesOf) {
         const term = query.trim().toLowerCase();
         return name.toLowerCase().includes(term)
@@ -210,9 +246,9 @@
 
     function groupUnits(data, units) {
         const added = new Set([...data.units, ...data.storageUnits]);
-        const groups = { available: [], added: [], unlinked: [], trashed: [] };
+        const groups = { pending: [], added: [], trashed: [] };
         for (const unit of units) {
-            const group = unit.state === 'trashed' ? 'trashed' : added.has(unit.id) ? 'added' : unit.from === null ? 'unlinked' : 'available';
+            const group = unit.state === 'trashed' ? 'trashed' : added.has(unit.id) ? 'added' : 'pending';
             groups[group].push(unit);
         }
         return groups;
@@ -262,7 +298,8 @@
 
     const api = { fields, legacyFields, isOwned, empty, validate, pack, view, activeAccount, hasBinding, availableAccounts,
         resolveBinding, withSnapshot, readSnapshot, restoreSnapshot, trashUnboundAccount, reloadLocalSlot,
-        unitLabel, numberUnits, joinUnitLabels, matchesUnitName, groupUnits, addUnits, removeUnit, runMigration };
+        unitLabel, numberUnits, joinUnitLabels, joinRecordTitle, joinMonths, matchesJoinUnit, matchesUnitName,
+        groupUnits, addUnits, removeUnit, runMigration };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.FruitOwnedSlot = api;
 })(this);

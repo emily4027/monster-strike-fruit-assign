@@ -4766,52 +4766,88 @@ document.addEventListener('DOMContentLoaded', () => {
         if (context !== ownedContext || !stillEditing(slotContext) || ownedAccount()?.id !== account.id) return;
         const units = context.roster.units[account.id] || [];
         const groups = ownedSlot.groupUnits(state, units);
-        const labels = ownedSlot.joinUnitLabels(units, nameText, context.drawDates);
         const added = new Set([...state.units, ...state.storageUnits]);
+        const searchable = new Set(groups.added.map(({ id }) => id));
+        const months = ownedSlot.joinMonths([...groups.pending, ...groups.added], context.drawDates);
+        const firstMonth = [...months].find(([month, records]) => /^\d/.test(month)
+            && records.some(({ units }) => units.some(({ id }) => !searchable.has(id))))?.[0];
+        const trashTitle = '角色垃圾桶';
+        const trashRecords = [...ownedSlot.joinMonths(groups.trashed, context.drawDates).values()].flat();
+        months.set(trashTitle, trashRecords);
+        const orderedUnits = [...months.values()].flatMap((records) => records.flatMap(({ units }) => units));
+        const labels = new Map([...months.values()].flatMap((records) =>
+            records.flatMap(({ units }) => [...ownedSlot.joinUnitLabels(units, nameText)])));
+        const selected = new Set();
+        const expanded = new Set(firstMonth ? [firstMonth] : []);
         const list = $('ownedJoinList');
-        $('ownedJoinAccount').textContent = `持有帳號「${account.name}」 → ${slotLabelOf(currentSlot)}`;
-        list.replaceChildren();
+        $('ownedJoinTitle').textContent = `加入角色到「${slotLabelOf(currentSlot)}」存檔`;
+        $('ownedJoinAccount').textContent = `從帳號「${account.name}」的角色中挑選`;
         const search = $('ownedJoinSearch');
+        const selectedOnly = $('ownedJoinSelectedOnly');
+        const mainButton = $('ownedJoinMain');
+        const storageButton = $('ownedJoinStorage');
         search.value = '';
-        for (const [key, label] of Object.entries({ available: '可加入', added: '已加入', unlinked: '未連接', trashed: '垃圾桶' })) {
-            const title = document.createElement('h4');
-            title.textContent = `${label}（${groups[key].length}）`;
-            list.append(title);
-            for (const unit of groups[key]) {
-                const row = document.createElement('label');
-                row.className = 'gi-row';
-                const check = document.createElement('input');
-                check.type = 'checkbox';
-                check.value = unit.id;
-                check.disabled = key === 'added';
-                const name = document.createElement('span');
-                name.textContent = labels.get(unit.id);
-                if (key === 'trashed' && added.has(unit.id)) name.textContent += '（已在此存檔）';
-                row.append(check, name);
-                list.append(row);
-            }
-        }
-        search.oninput = () => {
-            let title;
-            let visible = 0;
-            for (const row of list.children) {
-                if (row.tagName === 'H4') {
-                    if (title) title.hidden = visible === 0;
-                    title = row;
-                    visible = 0;
-                    continue;
-                }
-                const unit = ownedUnits.get(row.firstElementChild.value);
-                row.hidden = !unit || !(ownedSlot.matchesUnitName(unit.name, search.value, nameDisplay?.characterNames)
-                    || ownedSlot.matchesUnitName(nameText(unit.name), search.value));
-                if (!row.hidden) visible++;
-            }
-            if (title) title.hidden = visible === 0;
+        selectedOnly.checked = false;
+        const updateCount = () => {
+            $('ownedJoinCount').textContent = `已選 ${selected.size} 隻`;
+            mainButton.textContent = `加入主力（${selected.size}）`;
+            storageButton.textContent = `加入倉庫（${selected.size}）`;
+        };
+        const renderRow = ({ id }) => {
+            const disabled = searchable.has(id);
+            const status = disabled ? '已在這個存檔' : added.has(id) ? '已在此存檔，只會還原' : '';
+            return `<label class="gi-row${disabled ? ' owned-join-disabled' : ''}">
+                <input type="checkbox" value="${escapeHtml(id)}"${disabled ? ' disabled' : ''}${selected.has(id) ? ' checked' : ''}>
+                <span>${escapeHtml(labels.get(id))}${status ? ` <small>${status}</small>` : ''}</span>
+            </label>`;
+        };
+        const render = () => {
+            const query = search.value.trim();
+            const filtering = Boolean(query || selectedOnly.checked);
+            const visible = (unit) => selectedOnly.checked ? selected.has(unit.id)
+                : query ? ownedSlot.matchesJoinUnit(unit, query, nameText, nameDisplay?.characterNames)
+                    : !searchable.has(unit.id);
+            list.innerHTML = [...months].map(([month, records]) => {
+                const visibleRecords = records.map((record) => ({ ...record, units: record.units.filter(visible) }))
+                    .filter(({ units }) => units.length);
+                const count = visibleRecords.reduce((sum, { units }) => sum + units.length, 0);
+                const trash = month === trashTitle;
+                if (!count && (!trash || filtering)) return '';
+                const open = filtering || expanded.has(month);
+                const body = open ? visibleRecords.map(({ title, units }) => `<div class="gi-group">
+                    ${title ? `<div class="gi-group-title">${escapeHtml(title)}</div>` : ''}
+                    ${units.map(renderRow).join('')}
+                </div>`).join('') : '';
+                return `<div class="gi-month">
+                    <button type="button" class="gi-month-title" data-month="${escapeHtml(month)}" aria-expanded="${open}">
+                        <span>${open ? '▾' : '▸'} ${escapeHtml(trash ? `${month}（${groups.trashed.length}）` : month)}</span>
+                        <span class="gi-month-count">${trash ? '勾了加入時會先還原' : `${count} 隻`}</span>
+                    </button>${body}
+                </div>`;
+            }).join('') || '<p class="gi-empty">沒有符合的角色</p>';
+        };
+        search.oninput = selectedOnly.onchange = render;
+        list.onclick = (event) => {
+            const button = event.target.closest('.gi-month-title');
+            if (!button || search.value.trim() || selectedOnly.checked) return;
+            const month = button.dataset.month;
+            if (expanded.has(month)) expanded.delete(month);
+            else expanded.add(month);
+            const index = [...list.querySelectorAll('.gi-month-title')].indexOf(button);
+            render();
+            list.querySelectorAll('.gi-month-title')[index].focus({ preventScroll: true });
+        };
+        list.onchange = ({ target }) => {
+            if (target.type !== 'checkbox' || target.disabled) return;
+            if (target.checked) selected.add(target.value);
+            else selected.delete(target.value);
+            updateCount();
+            if (selectedOnly.checked) render();
         };
         const add = async (target) => {
             if (!stillEditing(slotContext)) return;
-            const ids = [...list.querySelectorAll('input:checked')].map(({ value }) => value);
-            if (!ids.length) return customAlert('請先勾選要加入的角色。');
+            const ids = orderedUnits.filter(({ id }) => selected.has(id)).map(({ id }) => id);
+            if (!ids.length) return customAlert('請先勾選要加入的角色');
             const ok = await updateOwned((data, accountId, now) => {
                 for (const id of ids) {
                     const unit = data.units[accountId]?.find((item) => item.id === id);
@@ -4822,8 +4858,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }, (latest) => addOwnedToSlot(latest, ids, target));
             if (ok) toggleModal($('ownedJoinModal'), false);
         };
-        $('ownedJoinMain').onclick = () => add('main');
-        $('ownedJoinStorage').onclick = () => add('storage');
+        mainButton.onclick = () => add('main');
+        storageButton.onclick = () => add('storage');
+        updateCount();
+        render();
+        list.scrollTop = 0;
         toggleModal($('ownedJoinModal'), true);
     }
 
