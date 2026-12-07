@@ -45,7 +45,7 @@ function anomalyText(anomaly) {
     }
 }
 
-function buildReport(plan, records) {
+function buildReport(plan, records, exportedAt) {
     const pending = new Map([...new Set(records.map(({ account }) => account))].map((name) => [name, 0]));
     for (const { account, count } of plan.pendingGacha) pending.set(account, pending.get(account) + count);
     const tags = new Map();
@@ -80,12 +80,30 @@ function buildReport(plan, records) {
             slot.positions.length, units.length, withSource, units.length - withSource, formatCounts(slotTags)].join(' | ') + ' |');
     }
     lines.push('', '共規劃新建 ' + plan.newAccounts.length + ' 個帳號、' + plan.newUnits.length + ' 隻角色，其中 '
-        + linked + ' 隻有來源、' + (plan.newUnits.length - linked) + ' 隻無來源。', '',
+        + linked + ' 隻有來源（含同名自動配對 ' + plan.pairings.filter(({ rejected }) => !rejected).length + ' 隻）、'
+        + (plan.newUnits.length - linked) + ' 隻無來源。', '',
     '註記合計為 ' + formatCounts(tags) + '。', '',
     '## 抽卡紀錄有、果實沒有連結的角色', '',
-    '預計「一次加入持有清單」會補 ' + totalPending + ' 隻。以抽卡來源計數，包含舊匯入垃圾桶內尚未連結的角色；無來源的同名果實角色仍需人工比對。', '');
+    '預計「一次加入持有清單」會補 ' + totalPending + ' 隻。以抽卡來源計數（已扣除同名自動配對），包含舊匯入垃圾桶內尚未連結的角色。', '');
     for (const [account, count] of pending) lines.push('- ' + cell(account) + '有 ' + count + ' 隻。');
-    lines.push('', '## 對不到 cid 的名稱', '', formatCounts(missing), '',
+    const fruitDay = new Date(exportedAt).toISOString().slice(0, 10);
+    lines.push('', '## 同名自動配對（待確認）', '',
+        '果實裡沒有來源、名稱（去掉括號註記與 -2）和同帳號抽卡紀錄完全相同的角色，從最早的紀錄開始配。共 '
+        + plan.pairings.length + ' 組，須整批確認，可勾掉個別項。標「晚」＝抽卡日期晚於果實存檔日（' + fruitDay
+        + '），標「多」＝當時同名還有多個候選。', '');
+    for (const slot of plan.slots) {
+        const rows = plan.pairings.filter(({ slotIndex }) => slotIndex === slot.slotIndex);
+        if (!rows.length) continue;
+        lines.push('### ' + cell(slot.slotName) + '（' + rows.length + ' 組）', '',
+            '| 果實位置 | 原字串 | 抽卡日期 | 活動 / tag | 名稱 | 第幾隻 | 備註 |', '| --- | --- | --- | --- | --- | ---: | --- |');
+        for (const row of rows) {
+            const notes = [row.date > fruitDay ? '晚' : '', row.candidates > 1 ? '多（' + row.candidates + '）' : ''].filter(Boolean);
+            lines.push('| ' + [position(row.list, row.position), cell(row.original), row.date, cell(row.event || row.tag),
+                cell(row.from.name), row.from.k, notes.join(' ')].join(' | ') + ' |');
+        }
+        lines.push('');
+    }
+    lines.push('## 對不到 cid 的名稱', '', formatCounts(missing), '',
         '## 異常明細', '', '共 ' + plan.anomalies.length + ' 項，' + formatCounts(types) + '。', '');
     for (const anomaly of plan.anomalies) {
         lines.push('- 「' + cell(plan.slots[anomaly.slotIndex].slotName) + '」' + cell(anomalyText(anomaly)) + '。');
@@ -117,7 +135,7 @@ function main([fruitPath, gachaPath, outputDir = process.cwd()]) {
         roster: { ...roster, nameFixes }, now: Date.parse(fruit.exportedAt) || 0 });
     const outputs = [
         ['migration-plan.json', JSON.stringify(plan, null, 2) + '\n'],
-        ['migration-report.md', buildReport(plan, records)]
+        ['migration-report.md', buildReport(plan, records, fruit.exportedAt)]
     ];
     fs.mkdirSync(outputDir, { recursive: true });
     const output = fs.realpathSync(outputDir);

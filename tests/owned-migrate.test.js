@@ -110,8 +110,9 @@ test('逐條列出找不到角色、來源超額、重複認領、cid 和垃圾�
     ] })], [draw(1, '雷姆'), draw(2, '雷姆'), draw(3, '雷姆')]);
     assert.deepEqual(result.anomalies.map(({ type }) => type).sort(),
         ['missingCid', 'missingSource', 'missingTarget', 'multipleSources', 'multipleTargets', 'trashedImport']);
-    assert.deepEqual(result.newUnits.map(({ unit }) => unit.from), [null, null, null]);
-    assert.equal(result.pendingGacha.reduce((sum, row) => sum + row.count, 0), 3);
+    // 連結有異常的角色不給 from，但完全同名者會自動配對到最早、未被連走的紀錄。
+    assert.deepEqual(result.newUnits.map(({ unit }) => unit.from), [{ rid: '1', name: '雷姆', k: 1 }, { rid: '2', name: '雷姆', k: 1 }, null]);
+    assert.equal(result.pendingGacha.reduce((sum, row) => sum + row.count, 0), 1);
 });
 
 test('保留跨帳號的既有來源，不重複建立也不產生跨帳號引用', () => {
@@ -139,3 +140,66 @@ test('瀏覽器全域匯出可產生搬移計畫', () => {
     assert.equal(result.newUnits[0].unit.cid, 'c001');
 });
 
+
+const count = (rows) => rows.reduce((sum, row) => sum + row.count, 0);
+const bare = (characters, extra = {}) => [slot('羽入', { characters, ...extra })];
+
+test('同名自動配對：完全同名才配，從最早紀錄開始，不猜相似名稱', () => {
+    const records = [{ ...draw(2, '雷姆', '羽入'), date: '2024-02-01' }, { ...draw(1, '雷姆*2、御坂美琴', '羽入'), date: '2024-01-01' },
+        { ...draw(3, '雷姆', '別人'), date: '2023-01-01' }];
+    const result = plan(bare(['雷姆(同族)', '雷姆', '雷姆', '雷姆', '御坂美琴α', '砲姐']), records);
+    const units = result.newUnits.map(({ unit }) => unit);
+    assert.deepEqual(units.map(({ from }) => from && [from.rid, from.k]), [['1', 1], ['1', 2], ['2', 1], null, null, null]);
+    assert.deepEqual(result.pairings.map(({ key, from, date, unitName, list, position, original }) => [typeof key, from.rid, date, unitName, list, position, original]), [
+        ['string', '1', '2024-01-01', '雷姆', 'main', 0, '雷姆(同族)'], ['string', '1', '2024-01-01', '雷姆', 'main', 1, '雷姆'],
+        ['string', '2', '2024-02-01', '雷姆', 'main', 2, '雷姆']]);
+    assert.deepEqual(result.pairings.map(({ unitId }) => unitId), units.slice(0, 3).map(({ id }) => id));
+    assert.deepEqual(result.pendingGacha.filter(({ account }) => account === '羽入'),
+        [{ account: '羽入', rid: '1', name: '御坂美琴', count: 1 }]);
+});
+
+test('rejectedPairings 的項目維持無來源，其他配對不變、抽卡角色留在待加入', () => {
+    const records = [{ ...draw(1, '雷姆*2'), date: '2024-01-01' }];
+    const first = plan(bare(['雷姆', '雷姆']), records);
+    const rejectedKey = first.pairings[0].key;
+    const result = planMigration({ slots: bare(['雷姆', '雷姆']), gachaRecords: records,
+        existingRoster: owned.emptyRoster(), roster, rejectedPairings: [rejectedKey] });
+    assert.deepEqual(result.newUnits.map(({ unit }) => unit.from && unit.from.k), [null, 2]);
+    assert.equal(result.pairings.find(({ key }) => key === rejectedKey).rejected, true);
+    assert.deepEqual(result.pendingGacha, [{ account: '羽入', rid: '1', name: '雷姆', count: 1 }]);
+});
+
+test('已被連結或既有持有清單用掉的 from 不再配給別隻', () => {
+    const records = [{ ...draw(1, '雷姆*2'), date: '2024-01-01' }];
+    const linked = plan(bare(['雷姆(連結)', '雷姆'], { gachaImports: [entry(1, '雷姆', link('雷姆(連結)'))] }), records);
+    assert.deepEqual(linked.newUnits.map(({ unit }) => unit.from.k), [1, 2]);
+    assert.equal(count(linked.pendingGacha), 0);
+    let existing = owned.addAccount(owned.emptyRoster(), { id: 'a_x', name: '主帳號', now: 1 });
+    existing.accounts[0].gachaNames = ['羽入'];
+    existing = owned.addGachaUnits(existing, 'a_x', [{ id: 'u_x', name: '雷姆', cid: 'c001', from: { rid: '1', name: '雷姆', k: 1 } }], 1);
+    const result = plan(bare(['雷姆', '雷姆']), records, existing);
+    assert.deepEqual(result.newUnits.map(({ unit }) => unit.from && unit.from.k), [2, null]);
+    assert.equal(result.anomalies.filter(({ type }) => type === 'existingUnitConflict').length, 0);
+});
+
+test('配對結果當 existingRoster 重跑：新建 0、無新配對；配過的不會被「一次加入」重複建立', async () => {
+    const records = [{ ...draw(1, '雷姆*2、御坂美琴'), date: '2024-01-01' }];
+    const slots = bare(['雷姆', '雷姆', '雷姆']);
+    const first = plan(slots, records);
+    assert.equal(first.pairings.length, 2);
+    const second = plan(slots, records, first.roster);
+    assert.deepEqual(second.newUnits, []);
+    assert.deepEqual(second.newAccounts, []);
+    assert.deepEqual(second.pairings, []);
+    assert.deepEqual(second.applyToSlot, first.applyToSlot);
+    let data = first.roster;
+    let id = 0;
+    const ownedSync = sync.createOwnedSync({ owned, chooseAccount: async () => assert.fail('應沿用帳號'),
+        confirmTrash: async () => false, lookupCid: () => null, newId: () => 'u_sync_' + ++id, now: () => 1,
+        renameName: (name) => pools.fixCharacterName(pools.readNameFixes(roster.nameFixes), name) });
+    await ownedSync.apply({ read: () => data, update: (edit) => { data = edit(data); return data; } }, { after: records, manual: true });
+    const accountId = first.newAccounts[0].id;
+    // 雷姆 2 隻都已配對，一次加入只補御坂美琴。
+    assert.deepEqual(data.units[accountId].slice(3).map(({ name }) => name), ['御坂美琴']);
+    assert.equal(data.units[accountId].filter(({ name }) => name === '雷姆').length, 3);
+});

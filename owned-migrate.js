@@ -36,7 +36,8 @@
                 if (!Number.isSafeInteger(total)) throw new Error('抽卡紀錄的角色數量超出範圍：' + rid);
                 counts.set(fixed, total);
             }
-            draws.set(rid, { account: record.account, counts });
+            draws.set(rid, { account: record.account, counts, date: String(record.date ?? ''),
+                event: record.event ?? '', tag: record.tag ?? '', order: draws.size });
         }
         return draws;
     }
@@ -160,7 +161,7 @@
         }
     }
 
-    function planMigration({ slots, gachaRecords, existingRoster, roster, now = 0 }) {
+    function planMigration({ slots, gachaRecords, existingRoster, roster, now = 0, rejectedPairings = [] }) {
         const owned = isNode ? require('../monster-strike-toolbox/shared/owned.js') : root.MSOwned;
         const pools = isNode ? require('../monster-strike-gacha-data/pools.js') : root.CharacterPools;
         const notes = isNode ? require('../monster-strike-gacha/notes.js') : root.GachaNotes;
@@ -172,6 +173,16 @@
         const lookupCid = (name) => owned.characterId(index, name, pools.lookupCharacter);
         const fromKey = ({ rid, name, k }) => key(rid, rename(name), k);
         const draws = indexDraws(gachaRecords, notes, sync, rename);
+        const rejected = new Set(rejectedPairings);
+        // 同帳號、同名稱的抽卡來源，由最早的紀錄開始（同日依輸入順序）。
+        const pairIndex = new Map();
+        for (const [rid, draw] of draws) {
+            for (const [name, count] of draw.counts) group(pairIndex, key(draw.account, name), { rid, count, draw });
+        }
+        for (const list of pairIndex.values()) {
+            list.sort((a, b) => (a.draw.date < b.draw.date ? -1 : a.draw.date > b.draw.date ? 1 : a.draw.order - b.draw.order));
+        }
+        const pairings = [];
         let nextRoster = existingRoster ?? owned.emptyRoster();
         const anomalies = [];
         const decisions = [];
@@ -192,8 +203,12 @@
         const newUnits = [];
         const updatedUnits = [];
         const sources = new Map();
+        const usedFrom = new Set();
         for (const [accountId, units] of Object.entries(nextRoster.units)) {
-            for (const unit of units) if (unit.from) group(sources, fromKey(unit.from), { accountId, unit });
+            for (const unit of units) if (unit.from) {
+                group(sources, fromKey(unit.from), { accountId, unit });
+                usedFrom.add(fromKey(unit.from));
+            }
         }
         for (const plan of plans) {
             const { slotIndex, gachaName } = plan;
@@ -211,9 +226,33 @@
             for (const unit of nextRoster.units[accountId] || []) {
                 if (unit.mig) group(byMigration, unit.mig, { accountId, unit });
             }
+            for (const row of plan.positions) if (row.from) usedFrom.add(fromKey(row.from));
+            // 沒有 from 且尚未建立的果實角色，與同帳號同名、還沒被連走的抽卡角色配對。
+            const paired = new Map();
+            for (const row of plan.positions) {
+                if (row.from || byMigration.has(row.mig)) continue;
+                const free = [];
+                for (const { rid, count, draw } of pairIndex.get(key(gachaName, row.name)) || []) {
+                    for (let k = 1; k <= count; k++) {
+                        if (!usedFrom.has(fromKey({ rid, name: row.name, k }))) free.push({ rid, k, draw });
+                    }
+                }
+                if (!free.length) continue;
+                const { rid, k, draw } = free[0];
+                const from = { rid, name: row.name, k };
+                usedFrom.add(fromKey(from));
+                const pairing = { key: row.mig, accountId, unitId: null, unitName: row.name, slotIndex, list: row.list,
+                    position: row.position, original: row.original, from, date: draw.date, event: draw.event,
+                    tag: draw.tag, candidates: free.length, rejected: rejected.has(row.mig) };
+                pairings.push(pairing);
+                if (!pairing.rejected) {
+                    row.from = from;
+                    paired.set(row.mig, pairing);
+                }
+            }
             for (const row of plan.positions) {
                 const { list, position, original, from } = row;
-                const candidates = from ? sources.get(fromKey(from)) : byMigration.get(row.mig);
+                const candidates = from && !paired.has(row.mig) ? sources.get(fromKey(from)) : byMigration.get(row.mig);
                 const [found] = candidates || [];
                 if (found && (candidates.length > 1 || found.accountId !== accountId)) {
                     anomalies.push({ type: 'existingUnitConflict', slotIndex, list, position, original, from,
@@ -233,10 +272,11 @@
                 const id = newId('u');
                 nextRoster = owned.addUnit(nextRoster, accountId, { id, name: row.name, cid: row.cid, now });
                 const units = nextRoster.units[accountId];
-                const unit = { ...units.at(-1), tags: row.tags, from, ...(from ? {} : { mig: row.mig }) };
+                const unit = { ...units.at(-1), tags: row.tags, from, ...(from && !paired.has(row.mig) ? {} : { mig: row.mig }) };
                 nextRoster = { ...nextRoster, units: { ...nextRoster.units, [accountId]: [...units.slice(0, -1), unit] } };
                 newUnits.push({ accountId, unit });
                 row.unitId = id;
+                if (paired.has(row.mig)) paired.get(row.mig).unitId = id;
             }
         }
 
@@ -257,7 +297,7 @@
             characters: positions.filter(({ list }) => list === 'main').map(({ unitId }) => unitId),
             storageCharacters: positions.filter(({ list }) => list === 'storage').map(({ unitId }) => unitId)
         }));
-        return { slots: plans, newAccounts, newUnits, updatedUnits, roster: nextRoster, applyToSlot, anomalies, decisions, pendingGacha };
+        return { slots: plans, newAccounts, newUnits, updatedUnits, roster: nextRoster, applyToSlot, anomalies, decisions, pendingGacha, pairings };
     }
 
     if (isNode) module.exports = { planMigration };
