@@ -42,13 +42,16 @@
         return draws;
     }
 
-    function inspectSlot(slot, slotIndex, pools, lookupCid, occurrences, anomalies) {
+    function identifySlot(slot, slotIndex, occurrences) {
         if (typeof slot?.name !== 'string' || !slot.name.trim() || !slot.data || Array.isArray(slot.data)
             || typeof slot.data !== 'object') throw new Error('存檔格式無效：第 ' + (slotIndex + 1) + ' 個');
-        const { name: slotName, data } = slot;
-        const identity = slot.id == null ? key('name', slotName) : key('id', slot.id);
+        const identity = slot.id == null ? key('name', slot.name) : key('id', slot.id);
         occurrences.set(identity, (occurrences.get(identity) || 0) + 1);
-        const slotKey = key(identity, occurrences.get(identity));
+        return key(identity, occurrences.get(identity));
+    }
+
+    function inspectSlot(slot, slotIndex, slotKey, pools, lookupCid, anomalies) {
+        const { name: slotName, data } = slot;
         const originals = new Map();
         const positions = [];
         for (const [list, field] of Object.entries(fields)) {
@@ -134,10 +137,40 @@
         }
     }
 
-    function matchAccounts(plans, slots, draws, accounts, decisions) {
+    function matchAccounts(plans, slots, draws, accounts, decisions, accountSelections, scope) {
         const names = new Set([...draws.values()].map(({ account }) => account));
+        const reserved = new Set(slots.filter(({ data }) => data.schema === 2).map(({ data }) => data.ownedAccountId));
+        const selectedIds = new Set(reserved);
+        const selectedNames = new Set(accounts.filter(({ id }) => reserved.has(id)).flatMap(({ gachaNames }) => gachaNames));
         const claims = new Map();
-        const mappings = plans.map((plan) => {
+        for (const plan of plans) {
+            const { slotIndex, slotName, slotKey } = plan;
+            if (slots[slotIndex].data.schema === 2 || !Object.hasOwn(accountSelections, slotIndex)) continue;
+            const selection = accountSelections[slotIndex];
+            if (selection === null) continue;
+            const { gachaName, accountId, create } = selection;
+            if (gachaName !== null && (!names.has(gachaName) || selectedNames.has(gachaName))) {
+                throw new Error('抽卡帳號無效或已對應另一個存檔：' + slotName);
+            }
+            // 手動選擇新帳號時，以存檔識別重找已寫入的帳號，避免中斷重跑時再建一個。
+            const manualId = 'a_migration_' + Array.from(key(scope, slotKey, gachaName), (char) => char.codePointAt(0).toString(16)).join('-');
+            const matches = accounts.filter((account) => gachaName !== null && account.gachaNames.includes(gachaName));
+            const id = create ? manualId : accountId;
+            const existing = accounts.find((account) => account.id === id);
+            if (selectedIds.has(id) || (existing ? existing.state !== 'owned' : !create)) {
+                throw new Error('持有帳號無法使用或已綁定：' + slotName);
+            }
+            if (matches.length && !matches.some((account) => account.id === id)) {
+                throw new Error('抽卡帳號已有對應的持有帳號：' + slotName);
+            }
+            plan.accountId = id;
+            plan.gachaName = gachaName;
+            if (!existing) plan.createName = gachaName ?? slotName;
+            if (gachaName !== null) selectedNames.add(gachaName);
+            selectedIds.add(id);
+        }
+        const mappings = plans.filter(({ slotIndex }) => slots[slotIndex].data.schema !== 2
+            && !Object.hasOwn(accountSelections, slotIndex)).map((plan) => {
             const binding = slots[plan.slotIndex].data.gachaAccount;
             const candidates = [...new Set([binding, plan.slotName])].filter((name) => names.has(name));
             const matches = accounts.filter(({ gachaNames }) => candidates.some((name) => gachaNames.includes(name)));
@@ -149,9 +182,10 @@
             const { slotIndex, slotName } = plan;
             const competingSlots = [...new Set(claimKeys.flatMap((claim) => claims.get(claim)))].filter((i) => i !== slotIndex);
             const [match] = matches;
-            if (candidates.length !== 1 || matches.length > 1 || competingSlots.length || (match && match.state !== 'owned')) {
+            const taken = selectedNames.has(candidates[0]) || selectedIds.has(match?.id);
+            if (candidates.length !== 1 || matches.length > 1 || competingSlots.length || taken || (match && match.state !== 'owned')) {
                 const reason = !candidates.length ? 'unknownAccount' : candidates.length > 1 ? 'ambiguousAccount'
-                    : competingSlots.length ? 'sharedAccount' : matches.length > 1 ? 'multipleOwnedAccounts' : 'trashedAccount';
+                    : competingSlots.length || taken ? 'sharedAccount' : matches.length > 1 ? 'multipleOwnedAccounts' : 'trashedAccount';
                 decisions.push({ slotIndex, slotName, reason, binding: binding ?? null, candidates,
                     accountIds: matches.map(({ id }) => id), competingSlots });
             } else {
@@ -161,13 +195,14 @@
         }
     }
 
-    function planMigration({ slots, gachaRecords, existingRoster, roster, now = 0, rejectedPairings = [] }) {
+    function planMigration({ slots, gachaRecords, existingRoster, roster, now = 0, rejectedPairings = [],
+        accountSelections = {}, scope = '', idSeed = 'migration' }) {
         const owned = isNode ? require('../monster-strike-toolbox/shared/owned.js') : root.MSOwned;
         const pools = isNode ? require('../monster-strike-gacha-data/pools.js') : root.CharacterPools;
         const notes = isNode ? require('../monster-strike-gacha/notes.js') : root.GachaNotes;
         const sync = isNode ? require('../monster-strike-gacha/owned-sync.js') : root.GachaOwnedSync;
         if (!Array.isArray(slots) || !Array.isArray(gachaRecords) || !Number.isFinite(now)) throw new Error('搬移輸入格式無效');
-        const fixes = pools.readNameFixes(roster?.nameFixes);
+        const fixes = roster?.nameFixes?.renames instanceof Map ? roster.nameFixes : pools.readNameFixes(roster?.nameFixes);
         const index = pools.buildCharacterIndex(roster, { fixes });
         const rename = (name) => pools.fixCharacterName(fixes, name);
         const lookupCid = (name) => owned.characterId(index, name, pools.lookupCharacter);
@@ -187,15 +222,20 @@
         const anomalies = [];
         const decisions = [];
         const occurrences = new Map();
-        const plans = slots.map((slot, i) => inspectSlot(slot, i, pools, lookupCid, occurrences, anomalies));
-        matchAccounts(plans, slots, draws, nextRoster.accounts, decisions);
+        const plans = slots.map((slot, slotIndex) => {
+            const slotKey = identifySlot(slot, slotIndex, occurrences);
+            return slot.data.schema === 2
+                ? { slotIndex, slotName: slot.name, positions: [], accountId: slot.data.ownedAccountId, gachaName: null }
+                : inspectSlot(slot, slotIndex, slotKey, pools, lookupCid, anomalies);
+        });
+        matchAccounts(plans, slots, draws, nextRoster.accounts, decisions, accountSelections, scope);
 
         const usedIds = new Set([...nextRoster.accounts.map(({ id }) => id),
             ...Object.values(nextRoster.units).flatMap((list) => list.map(({ id }) => id))]);
         let sequence = 0;
         const newId = (prefix) => {
             let id;
-            do { id = owned.makeId(prefix, 'migration_' + (++sequence)); } while (usedIds.has(id));
+            do { id = owned.makeId(prefix, idSeed + '_' + (++sequence)); } while (usedIds.has(id));
             usedIds.add(id);
             return id;
         };
@@ -203,29 +243,35 @@
         const newUnits = [];
         const updatedUnits = [];
         const sources = new Map();
+        const byMigration = new Map();
         const usedFrom = new Set();
         for (const [accountId, units] of Object.entries(nextRoster.units)) {
-            for (const unit of units) if (unit.from) {
-                group(sources, fromKey(unit.from), { accountId, unit });
-                usedFrom.add(fromKey(unit.from));
+            for (const unit of units) {
+                if (unit.mig) group(byMigration, unit.mig, { accountId, unit });
+                if (unit.from) {
+                    group(sources, fromKey(unit.from), { accountId, unit });
+                    usedFrom.add(fromKey(unit.from));
+                }
             }
         }
         for (const plan of plans) {
             const { slotIndex, gachaName } = plan;
+            if (slots[slotIndex].data.schema === 2) continue;
             inspectLinks(plan, slots[slotIndex].data.gachaImports, draws, rename, anomalies);
-            if (gachaName === null) continue;
-            if (!plan.accountId) {
-                plan.accountId = newId('a');
-                nextRoster = owned.addAccount(nextRoster, { id: plan.accountId, name: gachaName, now });
-                const account = { ...nextRoster.accounts.at(-1), gachaNames: [gachaName] };
+            if (gachaName === null && !plan.accountId) continue;
+            if (!plan.accountId || plan.createName) {
+                plan.accountId ??= newId('a');
+                usedIds.add(plan.accountId);
+                nextRoster = owned.addAccount(nextRoster, { id: plan.accountId, name: plan.createName ?? gachaName, now });
+                const account = { ...nextRoster.accounts.at(-1), gachaNames: gachaName === null ? [] : [gachaName] };
                 nextRoster = { ...nextRoster, accounts: [...nextRoster.accounts.slice(0, -1), account] };
                 newAccounts.push(account);
+            } else if (gachaName !== null) {
+                nextRoster = { ...nextRoster, accounts: nextRoster.accounts.map((account) => account.id === plan.accountId
+                    && !account.gachaNames.includes(gachaName)
+                    ? { ...account, gachaNames: [...account.gachaNames, gachaName], updatedAt: now } : account) };
             }
             const { accountId } = plan;
-            const byMigration = new Map();
-            for (const unit of nextRoster.units[accountId] || []) {
-                if (unit.mig) group(byMigration, unit.mig, { accountId, unit });
-            }
             for (const row of plan.positions) if (row.from) usedFrom.add(fromKey(row.from));
             // 沒有 from 且尚未建立的果實角色，與同帳號同名、還沒被連走的抽卡角色配對。
             const paired = new Map();
@@ -252,7 +298,7 @@
             }
             for (const row of plan.positions) {
                 const { list, position, original, from } = row;
-                const candidates = from && !paired.has(row.mig) ? sources.get(fromKey(from)) : byMigration.get(row.mig);
+                const candidates = byMigration.get(row.mig) ?? (from && !paired.has(row.mig) ? sources.get(fromKey(from)) : null);
                 const [found] = candidates || [];
                 if (found && (candidates.length > 1 || found.accountId !== accountId)) {
                     anomalies.push({ type: 'existingUnitConflict', slotIndex, list, position, original, from,

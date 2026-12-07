@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="application-version" content="2.0.0">
     <title>果實分配</title>
     <!-- 載入 Noto Sans TC 字體 -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -70,6 +71,8 @@
             <button id="resetAllData" class="btn btn-red">🔥 全部初始化</button>
         </div>
     </header>
+    <button id="ownedUpgradeBtn" type="button" class="btn btn-green" hidden>升級到持有角色清單</button>
+    <p id="ownedSlotNotice" role="status" hidden></p>
 
     <!-- 手機分頁 (桌機不顯示)：平時在原位，滑過去後黏在畫面頂端 -->
     <nav class="mobile-tabs" id="mobileTabs" aria-label="切換區塊">
@@ -391,6 +394,36 @@
         </div>
     </div>
 
+    <div id="ownedJoinModal" class="modal">
+        <div class="modal-content gacha-import-modal" role="dialog" aria-modal="true" aria-labelledby="ownedJoinTitle">
+            <div class="modal-header">
+                <h3 id="ownedJoinTitle">加入角色</h3>
+                <span class="close-modal">&times;</span>
+            </div>
+            <p id="ownedJoinAccount"></p>
+            <div id="ownedJoinList" class="gi-list"></div>
+            <div class="modal-footer">
+                <button id="ownedJoinMain" type="button" class="btn btn-green">加入主列表</button>
+                <button id="ownedJoinStorage" type="button" class="btn btn-blue">加入倉庫</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="ownedUpgradeModal" class="modal">
+        <div class="modal-content gacha-import-modal" role="dialog" aria-modal="true" aria-labelledby="ownedUpgradeTitle">
+            <div class="modal-header">
+                <h3 id="ownedUpgradeTitle">升級到持有角色清單</h3>
+                <span class="close-modal">&times;</span>
+            </div>
+            <p id="ownedUpgradeStatus" role="status"></p>
+            <div id="ownedUpgradePreview" class="gi-list"></div>
+            <div class="modal-footer">
+                <button id="ownedBackupReady" type="button" class="btn btn-blue">確認備份已下載</button>
+                <button id="ownedUpgradeApply" type="button" class="btn btn-green" hidden>開始升級</button>
+            </div>
+        </div>
+    </div>
+
     <!-- 3-2. 從抽卡統計匯入 Modal -->
     <div id="gachaImportModal" class="modal">
         <div class="modal-content gacha-import-modal">
@@ -489,6 +522,11 @@
 
     <script src="/monster-strike-gacha-data/pools.js"></script>
     <script src="/monster-strike-toolbox/shared/shared.js"></script>
+    <script src="/monster-strike-toolbox/shared/owned.js"></script>
+    <script src="/monster-strike-gacha/notes.js"></script>
+    <script src="/monster-strike-gacha/owned-sync.js"></script>
+    <script src="owned-migrate.js"></script>
+    <script src="owned-slot.js"></script>
     <script src="storage.js"></script>
     <script src="drafts.js"></script>
     <script src="display.js"></script>

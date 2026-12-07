@@ -472,6 +472,11 @@ tr.row-completed td:first-child {
 }
 /* --- 從抽卡統計匯入 --- */
 .gacha-import-modal { max-width: 640px; }
+#ownedUpgradeBtn[hidden], #ownedBackupReady[hidden], #ownedUpgradeApply[hidden] { display: none; }
+#ownedUpgradePreview table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
+#ownedUpgradePreview th:first-child, #ownedUpgradePreview th:last-child { width: 4.5rem; }
+#ownedUpgradePreview select { max-width: 100%; }
+.owned-multiple { color: var(--ms-danger, #b91c1c); }
 .gi-source { color: var(--ms-text-muted); font-size: 13px; margin: 0 0 10px; }
 .gi-account-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .gi-account-row select { flex: 1; min-width: 0; }
