@@ -85,7 +85,7 @@ test('以第一次計畫的持有清單重跑不新建，保留既有標籤和�
 test('多個存檔競爭同一帳號、候選名稱衝突和未知帳號均待決', () => {
     const result = plan([
         slot('羽入', { characters: ['雷姆'] }), slot('另一份', { gachaAccount: '羽入' }),
-        slot('猜不到', {}), slot('梨花', { gachaAccount: '羽入' })
+        slot('猜不到', { characters: ['雷姆'] }), slot('梨花', { gachaAccount: '羽入' })
     ], [draw(1, ''), draw(2, '', '梨花')]);
     assert.deepEqual(result.decisions.map(({ reason }) => reason),
         ['sharedAccount', 'sharedAccount', 'unknownAccount', 'ambiguousAccount']);
@@ -97,8 +97,32 @@ test('多個存檔競爭同一帳號、候選名稱衝突和未知帳號均待�
 test('既有持有帳號的兩個抽卡別名仍只可綁一個存檔', () => {
     const existing = owned.addAccount(owned.emptyRoster(), { id: 'a_shared', name: '主帳號', now: 1 });
     existing.accounts[0].gachaNames = ['羽入', '梨花'];
-    const result = plan([slot('羽入', {}), slot('梨花', {})], [draw(1, ''), draw(2, '', '梨花')], existing);
+    const result = plan([slot('羽入', { characters: ['雷姆'] }), slot('梨花', { storageCharacters: ['雷姆'] })],
+        [draw(1, ''), draw(2, '', '梨花')], existing);
     assert.deepEqual(result.decisions.map(({ reason }) => reason), ['sharedAccount', 'sharedAccount']);
+});
+
+test('保留名稱括號，僅拆已知註記與重複編號', () => {
+    const slots = [slot('羽入', { characters: ['天手讓葉(瑪秋)', '天手讓葉(瑪秋)-2', '天手讓葉(瑪秋)-3(戰型)',
+        '雷姆（熱友）-2', '雷姆（雙削）'] })];
+    const result = plan(slots, [draw(1, '')]);
+    assert.deepEqual(result.slots[0].positions.map(({ name, tags }) => [name, tags]), [
+        ['天手讓葉(瑪秋)', []], ['天手讓葉(瑪秋)', []], ['天手讓葉(瑪秋)', ['戰型']],
+        ['雷姆', ['熱友']], ['雷姆', ['雙削']]
+    ]);
+});
+
+test('空白存檔即使與抽卡帳號同名或指定略過，也不待決、不新建帳號及不轉換', () => {
+    const slots = [slot('羽入', { characters: [], storageCharacters: [], gachaAccount: '' }),
+        slot('存檔 2', {}), slot('主存檔', { gachaAccount: '羽入' })];
+    const result = planMigration({ slots, gachaRecords: [draw(1, '')], roster,
+        accountSelections: { 0: { gachaName: '羽入', create: true }, 1: null } });
+    assert.deepEqual(result.decisions, []);
+    assert.equal(result.newAccounts.length, 1);
+    const applied = applyMigration({ plan: result, slots });
+    assert.deepEqual(applied.report.slots.map(({ status }) => status), ['empty', 'empty', 'migrated']);
+    assert.equal(applied.slots[0], slots[0]);
+    assert.equal(applied.slots[1], slots[1]);
 });
 
 test('逐條列出找不到角色、來源超額、重複認領、cid 和垃圾桶', () => {

@@ -8,6 +8,10 @@
     const isNode = typeof module !== 'undefined' && module.exports;
     const key = (...parts) => JSON.stringify(parts);
     const fields = { main: 'characters', storage: 'storageCharacters' };
+    const fruitNoteTags = ['同族', '戰型', '擊種', '雙削', '熱友'];
+    const needsMigration = (data) => data.schema !== 2 && (Boolean(data.gachaAccount)
+        || Object.values(fields).some((field) => data[field] !== undefined
+            && (!Array.isArray(data[field]) || data[field].length > 0)));
 
     function group(index, id, value) {
         if (!index.has(id)) index.set(id, []);
@@ -52,6 +56,7 @@
 
     function inspectSlot(slot, slotIndex, slotKey, pools, lookupCid, anomalies) {
         const { name: slotName, data } = slot;
+        const knownTags = new Set([...fruitNoteTags, ...pools.CHARACTER_NOTE_TAGS]);
         const originals = new Map();
         const positions = [];
         for (const [list, field] of Object.entries(fields)) {
@@ -60,10 +65,11 @@
             values.forEach((original, position) => {
                 if (typeof original !== 'string' || !original.trim()) throw new Error('角色名稱無效：' + slotName + ' ' + field + ' ' + (position + 1));
                 const plain = original.trim().replace(/([)）])-\d+$/u, '$1');
-                const tag = plain.match(/(?:\(([^()（）]+)\)|（([^()（）]+)）)$/u);
-                const name = pools.baseCharacterName(tag ? plain.slice(0, tag.index) : plain);
+                const suffix = plain.match(/(?:\(([^()（）]+)\)|（([^()（）]+)）)$/u);
+                const tag = (suffix?.[1] ?? suffix?.[2])?.trim();
+                const tags = knownTags.has(tag) ? [tag] : [];
+                const name = (tags.length ? plain.slice(0, suffix.index) : plain).trim().replace(/-\d+$/u, '').trim();
                 if (!name) throw new Error('角色沒有原名：' + slotName + ' ' + original);
-                const tags = tag ? [(tag[1] ?? tag[2]).trim()].filter(Boolean) : [];
                 const cid = lookupCid(name);
                 originals.set(original, (originals.get(original) || 0) + 1);
                 positions.push({ list, position, original, name, tags, cid, from: null,
@@ -145,7 +151,7 @@
         const claims = new Map();
         for (const plan of plans) {
             const { slotIndex, slotName, slotKey } = plan;
-            if (slots[slotIndex].data.schema === 2 || !Object.hasOwn(accountSelections, slotIndex)) continue;
+            if (!needsMigration(slots[slotIndex].data) || !Object.hasOwn(accountSelections, slotIndex)) continue;
             const selection = accountSelections[slotIndex];
             if (selection === null) continue;
             const { gachaName, accountId, create } = selection;
@@ -169,7 +175,7 @@
             if (gachaName !== null) selectedNames.add(gachaName);
             selectedIds.add(id);
         }
-        const mappings = plans.filter(({ slotIndex }) => slots[slotIndex].data.schema !== 2
+        const mappings = plans.filter(({ slotIndex }) => needsMigration(slots[slotIndex].data)
             && !Object.hasOwn(accountSelections, slotIndex)).map((plan) => {
             const binding = slots[plan.slotIndex].data.gachaAccount;
             const candidates = [...new Set([binding, plan.slotName])].filter((name) => names.has(name));
@@ -256,7 +262,7 @@
         }
         for (const plan of plans) {
             const { slotIndex, gachaName } = plan;
-            if (slots[slotIndex].data.schema === 2) continue;
+            if (!needsMigration(slots[slotIndex].data)) continue;
             inspectLinks(plan, slots[slotIndex].data.gachaImports, draws, rename, anomalies);
             if (gachaName === null && !plan.accountId) continue;
             if (!plan.accountId || plan.createName) {
@@ -354,6 +360,10 @@
             const summary = { slotIndex, slotName, status: 'unchanged', converted };
             report.slots.push(summary);
             if (data.schema === 2) return slot;
+            if (!needsMigration(data)) {
+                summary.status = 'empty';
+                return slot;
+            }
 
             const mapping = plan.applyToSlot[slotIndex];
             const planned = plan.slots[slotIndex];
@@ -404,7 +414,7 @@
         return { roster: plan.roster, slots: migratedSlots, report };
     }
 
-    if (isNode) module.exports = { planMigration, applyMigration };
-    else root.MSOwnedMigrate = { planMigration, applyMigration };
+    if (isNode) module.exports = { planMigration, applyMigration, needsMigration };
+    else root.MSOwnedMigrate = { planMigration, applyMigration, needsMigration };
 })(this);
 

@@ -492,6 +492,7 @@ tr.row-completed td:first-child {
 .gi-action { max-width: 100%; min-width: 0; flex: 0 1 12em; }
 .gi-result { color: var(--ms-text-muted); font-size: 13px; flex: 1; min-width: 8em; }
 .gi-row .btn-small { margin-left: auto; }
+#ownedJoinList .gi-row[hidden] { display: none; }
 .gi-empty { color: var(--ms-text-faint); text-align: center; padding: 20px 0; }
 .btn-small { padding: 4px 10px; font-size: 12px; }
 .choice-buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 15px; }

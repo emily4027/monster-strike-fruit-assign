@@ -45,7 +45,7 @@ function anomalyText(anomaly) {
     }
 }
 
-function buildReport(plan, records, exportedAt) {
+function buildReport(plan, records, exportedAt, report) {
     const pending = new Map([...new Set(records.map(({ account }) => account))].map((name) => [name, 0]));
     for (const { account, count } of plan.pendingGacha) pending.set(account, pending.get(account) + count);
     const tags = new Map();
@@ -72,11 +72,12 @@ function buildReport(plan, records, exportedAt) {
         '| --- | --- | --- | ---: | ---: | ---: | ---: | --- |'
     ];
     for (const slot of plan.slots) {
+        const accountLabel = report.slots[slot.slotIndex].status === 'empty' ? '空白，略過' : '待決';
         const units = plan.newUnits.filter(({ accountId }) => accountId === slot.accountId).map(({ unit }) => unit);
         const withSource = units.filter(({ from }) => from).length;
         const slotTags = new Map();
         for (const { tags } of units) for (const tag of tags) slotTags.set(tag, (slotTags.get(tag) || 0) + 1);
-        lines.push('| ' + [cell(slot.slotName), cell(slot.gachaName ?? '待決'), slot.accountId ?? '待決',
+        lines.push('| ' + [cell(slot.slotName), cell(slot.gachaName ?? accountLabel), slot.accountId ?? accountLabel,
             slot.positions.length, units.length, withSource, units.length - withSource, formatCounts(slotTags)].join(' | ') + ' |');
     }
     lines.push('', '共規劃新建 ' + plan.newAccounts.length + ' 個帳號、' + plan.newUnits.length + ' 隻角色，其中 '
@@ -147,7 +148,7 @@ function buildConversionReport(originalSlots, migration) {
         '| 存檔 | 狀態 | unitFruits | unitObtained | storageUnitFruits | Orphans | ID 均在持有清單 | 舊位置均有 ID | 果實數量相同 |',
         '| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |'];
     const totals = [];
-    const statusLabels = { migrated: '已轉換', unchanged: '原為 2.0', pending: '待決，維持舊版' };
+    const statusLabels = { migrated: '已轉換', unchanged: '原為 2.0', empty: '空白，略過', pending: '待決，維持舊版' };
     for (const { slotIndex, slotName, status, converted } of report.slots) {
         const { data: old } = originalSlots[slotIndex];
         const { data: next } = slots[slotIndex];
@@ -191,7 +192,7 @@ function main([fruitPath, gachaPath, outputDir = process.cwd()]) {
     const outputs = [
         ['migration-plan.json', JSON.stringify(plan, null, 2) + '\n'],
         ['migrated-slots.json', JSON.stringify({ ...fruit, slots: migration.slots }, null, 2) + '\n'],
-        ['migration-report.md', buildReport(plan, records, fruit.exportedAt) + buildConversionReport(fruit.slots, migration)]
+        ['migration-report.md', buildReport(plan, records, fruit.exportedAt, migration.report) + buildConversionReport(fruit.slots, migration)]
     ];
     fs.mkdirSync(outputDir, { recursive: true });
     const output = fs.realpathSync(outputDir);

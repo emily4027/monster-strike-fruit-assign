@@ -59,22 +59,150 @@
     }
 
     const activeAccount = (roster, id) => roster?.accounts.find((account) => account.id === id && account.state === 'owned');
+    const hasBinding = (slots, accountId, exceptId) => slots.some(({ id, data }) =>
+        id !== exceptId && isOwned(data) && data.ownedAccountId === accountId);
     const availableAccounts = (roster, slots, exceptId) => {
         const bound = new Set(slots.filter(({ id, data }) => id !== exceptId && isOwned(data)).map(({ data }) => data.ownedAccountId));
         return roster.accounts.filter(({ id, state }) => state === 'owned' && !bound.has(id)).sort((a, b) => a.order - b.order);
     };
     const unitLabel = (unit) => unit.name + (unit.tags.length ? '(' + unit.tags.join('、') + ')' : '');
+    const referenceIds = (data) => [...new Set([...data.units, ...data.storageUnits,
+        ...fruitFields.flatMap((field) => Object.keys(data[field]))])];
+    const sourceKey = ({ rid, name, k }) => JSON.stringify([rid, name, k]);
+
+    // 先解析全部引用，確認只有一個帳號且沒有兩隻併成同一隻，才產生可寫入的存檔。
+    function resolveBinding(data, roster, local) {
+        validate(data);
+        const rows = Object.entries(roster.units).flatMap(([accountId, units]) =>
+            units.map((unit) => ({ accountId, unit })));
+        const byId = new Map();
+        for (const row of rows) {
+            const id = row.unit.id;
+            if (!byId.has(id)) byId.set(id, []);
+            byId.get(id).push(row);
+        }
+        const localUnits = new Map((local?.units[data.ownedAccountId] || []).map((unit) => [unit.id, unit]));
+        const ids = new Map();
+        const accounts = new Set();
+        for (const id of referenceIds(data)) {
+            let matches = byId.get(id) ?? [];
+            if (!matches.length) {
+                const original = localUnits.get(id);
+                matches = original ? rows.filter(({ unit }) =>
+                    (original.from && unit.from && sourceKey(original.from) === sourceKey(unit.from))
+                    || (original.mig && original.mig === unit.mig)) : [];
+            }
+            if (matches.length !== 1) throw new Error('無法確認存檔的角色對應（' + id + '）。');
+            const [{ accountId, unit }] = matches;
+            accounts.add(accountId);
+            ids.set(id, unit.id);
+        }
+        if (accounts.size > 1 || new Set(ids.values()).size !== ids.size) {
+            throw new Error('存檔角色分屬不同帳號，或有多個角色對到同一隻。');
+        }
+        let accountId = accounts.values().next().value ?? data.ownedAccountId;
+        if (!accounts.size && !activeAccount(roster, accountId)) {
+            const names = local?.accounts.find(({ id }) => id === accountId)?.gachaNames ?? [];
+            const matches = roster.accounts.filter((account) =>
+                account.state === 'owned' && account.gachaNames.some((name) => names.includes(name)));
+            if (matches.length === 1) accountId = matches[0].id;
+        }
+        if (!activeAccount(roster, accountId) || (!local && accountId !== data.ownedAccountId)) {
+            throw new Error('目前的持有清單找不到此存檔綁定的帳號。');
+        }
+        if (accountId === data.ownedAccountId && [...ids].every(([from, to]) => from === to)) return data;
+        const next = { ...data, ownedAccountId: accountId, units: data.units.map((id) => ids.get(id)),
+            storageUnits: data.storageUnits.map((id) => ids.get(id)) };
+        for (const field of fruitFields) {
+            next[field] = Object.fromEntries(Object.entries(data[field]).map(([id, value]) => [ids.get(id), value]));
+        }
+        return next;
+    }
+
+    function withSnapshot(data, roster) {
+        if (!isOwned(data)) return data;
+        const account = roster?.accounts.find(({ id }) => id === data.ownedAccountId);
+        return account ? { ...data, ownedSnapshot: { account, units: roster.units[account.id] || [] } } : data;
+    }
+
+    function readSnapshot(data) {
+        const { account, units } = data.ownedSnapshot ?? {};
+        const validRow = (row, pattern) => row && typeof row.id === 'string' && pattern.test(row.id)
+            && typeof row.name === 'string' && row.name.trim() && ['owned', 'trashed'].includes(row.state)
+            && Number.isFinite(row.updatedAt);
+        const strings = (values) => Array.isArray(values) && values.every((value) => typeof value === 'string');
+        if (!validRow(account, /^a_[\w-]+$/) || account.id !== data.ownedAccountId || account.state !== 'owned'
+            || !strings(account.gachaNames) || !Number.isSafeInteger(account.order)
+            || !Array.isArray(units) || units.some((unit) => !validRow(unit, /^u_[\w-]+$/)
+                || !strings(unit.tags) || !Number.isFinite(unit.createdAt)
+                || (unit.cid !== null && (typeof unit.cid !== 'string' || !/^c\d+$/.test(unit.cid)))
+                || (unit.mig !== undefined && typeof unit.mig !== 'string')
+                || (unit.from !== null && (!unit.from || typeof unit.from.rid !== 'string'
+                    || typeof unit.from.name !== 'string' || !Number.isSafeInteger(unit.from.k) || unit.from.k < 1)))) {
+            throw new Error('備份沒有可用的持有帳號與角色快照。');
+        }
+        const ids = new Set(units.map(({ id }) => id));
+        if (ids.size !== units.length || referenceIds(data).some((id) => !ids.has(id))) {
+            throw new Error('備份快照缺少存檔引用的角色，或角色識別字重複。');
+        }
+        const { id, name, state, order, gachaNames, updatedAt } = account;
+        return { account: { id, name, state, order, gachaNames, updatedAt },
+            units: units.map(({ id, name, cid, tags, from, state, createdAt, updatedAt, mig }) => ({
+                id, name, cid, tags, from: from && { rid: from.rid, name: from.name, k: from.k },
+                state, createdAt, updatedAt, ...(mig === undefined ? {} : { mig })
+            })) };
+    }
+
+    function restoreSnapshot(owned, roster, snapshot) {
+        const { account, units } = snapshot;
+        if (roster.accounts.some(({ id }) => id === account.id)) return roster;
+        const existing = new Set(Object.values(roster.units).flatMap((list) => list.map(({ id }) => id)));
+        if (units.some(({ id }) => existing.has(id))) throw new Error('備份內的角色識別字已屬於其他帳號。');
+        return owned.mergeRoster(roster, { accounts: [...roster.accounts, account],
+            units: { ...roster.units, [account.id]: units } }, roster);
+    }
+
+    function trashUnboundAccount(owned, roster, slots, id, now) {
+        if (!activeAccount(roster, id) || hasBinding(slots, id) || roster.units[id]?.length) return roster;
+        return owned.trashAccount(roster, id, now);
+    }
+
+    function reloadLocalSlot(key, slotKey, unsaved, { reload, warn }) {
+        if (key !== slotKey) return;
+        if (unsaved) warn();
+        else reload();
+    }
 
     function numberUnits(units) {
         const counts = new Map();
         const totals = new Map();
-        for (const { name } of units) totals.set(name, (totals.get(name) || 0) + 1);
+        const key = ({ name, tags }) => JSON.stringify([name, [...tags].sort()]);
+        for (const unit of units) {
+            const label = key(unit);
+            totals.set(label, (totals.get(label) || 0) + 1);
+        }
         return new Map(units.map((unit) => {
-            const count = (counts.get(unit.name) || 0) + 1;
-            counts.set(unit.name, count);
-            return [unit.id, totals.get(unit.name) > 1 ? '-' + count : ''];
+            const label = key(unit);
+            const count = (counts.get(label) || 0) + 1;
+            counts.set(label, count);
+            return [unit.id, totals.get(label) > 1 ? '-' + count : ''];
         }));
     }
+
+    function joinUnitLabels(units, displayName, draws) {
+        const rows = units.map((unit) => {
+            const draw = unit.from && draws?.get(unit.from.rid);
+            const source = [draw?.date, draw?.event].filter(Boolean).join(' ');
+            return { ...unit, name: displayName(unit.name), source };
+        });
+        const numbers = numberUnits(rows.map((row) => ({ ...row, name: JSON.stringify([row.name, row.source]) })));
+        return new Map(rows.map((row) => {
+            const number = numbers.get(row.id);
+            const label = row.name + (row.source ? '' : number) + unitLabel(row).slice(row.name.length);
+            return [row.id, row.source ? label + '（' + row.source + (number ? ' #' + number.slice(1) : '') + '）' : label];
+        }));
+    }
+    const matchesUnitName = (name, query) => name.toLowerCase().includes(query.trim().toLowerCase());
 
     function groupUnits(data, units) {
         const added = new Set([...data.units, ...data.storageUnits]);
@@ -128,8 +256,9 @@
         }
     }
 
-    const api = { fields, legacyFields, isOwned, empty, validate, pack, view, activeAccount, availableAccounts,
-        unitLabel, numberUnits, groupUnits, addUnits, removeUnit, runMigration };
+    const api = { fields, legacyFields, isOwned, empty, validate, pack, view, activeAccount, hasBinding, availableAccounts,
+        resolveBinding, withSnapshot, readSnapshot, restoreSnapshot, trashUnboundAccount, reloadLocalSlot,
+        unitLabel, numberUnits, joinUnitLabels, matchesUnitName, groupUnits, addUnits, removeUnit, runMigration };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.FruitOwnedSlot = api;
 })(this);

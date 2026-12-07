@@ -12,11 +12,99 @@ const account = (id, options = {}) => ({ id, state: 'owned', order: 0, ...option
 const from = { rid: '1', name: '雷姆', k: 1 };
 
 test('名稱及註記來自 unit，同名序號只用於畫面', () => {
-    const units = [unit('u_one', { tags: ['同族', '友情'] }), unit('u_two'), unit('u_other', { name: '拉姆' })];
+    const units = [unit('u_one', { tags: ['同族', '友情'] }), unit('u_two', { tags: ['友情', '同族'] }),
+        unit('u_other', { name: '拉姆' }), unit('u_tagged', { tags: ['戰型'] }), unit('u_plain')];
     const before = structuredClone(units);
     assert.equal(slotApi.unitLabel(units[0]), '雷姆(同族、友情)');
-    assert.deepEqual([...slotApi.numberUnits(units)], [['u_one', '-1'], ['u_two', '-2'], ['u_other', '']]);
+    assert.deepEqual([...slotApi.numberUnits(units)],
+        [['u_one', '-1'], ['u_two', '-2'], ['u_other', ''], ['u_tagged', ''], ['u_plain', '']]);
     assert.deepEqual(units, before);
+});
+
+test('登入併入後依抽卡來源改接雲端角色與帳號，三份果實資料同步改鍵', () => {
+    let local = O.addAccount(O.emptyRoster(), { id: 'a_local', name: '本機', now: 1 });
+    let cloud = O.addAccount(O.emptyRoster(), { id: 'a_cloud', name: '雲端', now: 2 });
+    local = O.addGachaUnits(local, 'a_local', [{ id: 'u_local', name: '雷姆', cid: null, from },
+        { id: 'u_storage', name: '雷姆', cid: null, from: { ...from, k: 2 } }], 1);
+    cloud = O.addGachaUnits(cloud, 'a_cloud', [{ id: 'u_cloud', name: '雷姆', cid: null, from },
+        { id: 'u_cloud_storage', name: '雷姆', cid: null, from: { ...from, k: 2 } }], 2);
+    const roster = O.mergeLocalIntoCloud(local, cloud);
+    const data = { ...slotApi.empty('a_local'), units: ['u_local'], storageUnits: ['u_storage'],
+        unitFruits: { u_local: ['雙削'] }, unitObtained: { u_local: [true] }, storageUnitFruits: { u_storage: ['熱友'] } };
+    assert.equal(roster.accounts.find(({ id }) => id === 'a_local').state, 'trashed');
+    const resolved = slotApi.resolveBinding(data, roster, local);
+    assert.deepEqual(resolved, { ...slotApi.empty('a_cloud'), units: ['u_cloud'], storageUnits: ['u_cloud_storage'],
+        unitFruits: { u_cloud: ['雙削'] }, unitObtained: { u_cloud: [true] }, storageUnitFruits: { u_cloud_storage: ['熱友'] } });
+    assert.deepEqual(data.units, ['u_local']);
+    assert.equal(slotApi.resolveBinding(resolved, roster), resolved);
+    assert.throws(() => slotApi.resolveBinding(data, cloud), /無法確認/);
+});
+
+test('可依 mig 或抽卡帳號別名改綁，缺失、歧義及重複引用會停止', () => {
+    const local = { accounts: [account('a_local', { gachaNames: ['抽卡帳號'] })],
+        units: { a_local: [unit('u_local', { mig: '來源' }), unit('u_second', { mig: '來源' })] } };
+    const cloud = { accounts: [account('a_cloud', { gachaNames: ['抽卡帳號'] })],
+        units: { a_cloud: [unit('u_cloud', { mig: '來源' })] } };
+    const data = slotApi.empty('a_local');
+    assert.equal(slotApi.resolveBinding(data, cloud, local).ownedAccountId, 'a_cloud');
+    assert.throws(() => slotApi.resolveBinding(data, cloud), /找不到/);
+    assert.deepEqual(slotApi.resolveBinding({ ...data, units: ['u_local'] }, cloud, local).units, ['u_cloud']);
+    assert.throws(() => slotApi.resolveBinding({ ...data, unitFruits: { u_unknown: ['熱友'] } }, cloud, local), /u_unknown/);
+    assert.throws(() => slotApi.resolveBinding({ ...data, units: ['u_local', 'u_second'] }, cloud, local), /同一隻/);
+    cloud.units.a_cloud.push(unit('u_another', { mig: '來源' }));
+    assert.throws(() => slotApi.resolveBinding({ ...data, units: ['u_local'] }, cloud, local), /無法確認/);
+});
+
+test('備份快照補建帳號與角色，可重跑並保留既有帳號、角色及標記', () => {
+    let source = O.addAccount(O.emptyRoster(), { id: 'a_backup', name: '備份帳號', now: 1 });
+    source = O.addGachaUnits(source, 'a_backup', [{ id: 'u_backup', name: '雷姆', cid: 'c001', from }], 1);
+    source = O.setUnitTags(source, 'a_backup', 'u_backup', ['熱友'], 2);
+    source = O.trashUnit(source, 'a_backup', 'u_backup', 3);
+    const data = { ...slotApi.empty('a_backup'), units: ['u_backup'] };
+    const backup = JSON.parse(JSON.stringify(slotApi.withSnapshot(data, source)));
+    const snapshot = slotApi.readSnapshot(backup);
+    assert.deepEqual(snapshot.units, source.units.a_backup);
+    const other = O.addAccount(O.emptyRoster(), { id: 'a_other', name: '其餘帳號', now: 1 });
+    const restored = slotApi.restoreSnapshot(O, other, snapshot);
+    assert.equal(restored.accounts.length, 2);
+    assert.equal(slotApi.resolveBinding(data, restored), data);
+    const edited = O.setUnitTags(restored, 'a_backup', 'u_backup', ['同族'], 4);
+    assert.equal(slotApi.restoreSnapshot(O, edited, snapshot), edited);
+    assert.throws(() => slotApi.readSnapshot(data), /沒有可用/);
+    assert.throws(() => slotApi.readSnapshot({ ...backup, units: ['u_missing'] }), /缺少/);
+    const collided = O.addUnit(other, 'a_other', { id: 'u_backup', name: '既有角色', now: 1 });
+    assert.throws(() => slotApi.restoreSnapshot(O, collided, snapshot), /其他帳號/);
+});
+
+test('跨分頁更新時，只重讀目前乾淨的存檔，有未存修改時提示並保留', () => {
+    const actions = [];
+    const handlers = { reload: () => actions.push('重讀'), warn: () => actions.push('提示') };
+    slotApi.reloadLocalSlot('其他', '目前', false, handlers);
+    slotApi.reloadLocalSlot('目前', '目前', true, handlers);
+    slotApi.reloadLocalSlot('目前', '目前', false, handlers);
+    assert.deepEqual(actions, ['提示', '重讀']);
+});
+
+test('新增存檔失敗，只回收仍空白且沒有存檔綁定的新帳號', () => {
+    const roster = O.addAccount(O.emptyRoster(), { id: 'a_new', name: '新增帳號', now: 1 });
+    const bound = [{ id: 'slot_new', data: slotApi.empty('a_new') }];
+    const populated = O.addUnit(roster, 'a_new', { id: 'u_later', name: '角色', now: 2 });
+    assert.equal(slotApi.trashUnboundAccount(O, roster, [], 'a_new', 3).accounts[0].state, 'trashed');
+    assert.equal(slotApi.trashUnboundAccount(O, roster, bound, 'a_new', 3), roster);
+    assert.equal(slotApi.trashUnboundAccount(O, populated, [], 'a_new', 3), populated);
+});
+
+test('加入角色可搜尋名稱，同名抽卡角色按日期和活動區分', () => {
+    const units = [unit('u_one', { name: '信', from }), unit('u_two', { name: '信', from: { ...from, rid: '2' } }),
+        unit('u_three', { name: '信', from: { ...from, rid: '3' } }), unit('u_four', { name: '信' })];
+    const labels = slotApi.joinUnitLabels(units, (name) => name, new Map([
+        ['1', { date: '2026-01-10', event: '某轉蛋' }], ['2', { date: '2026-02-10', event: '某轉蛋' }],
+        ['3', { date: '2026-01-10', event: '另一轉蛋' }]
+    ]));
+    assert.deepEqual([...labels.values()], ['信（2026-01-10 某轉蛋）', '信（2026-02-10 某轉蛋）', '信（2026-01-10 另一轉蛋）', '信']);
+    assert.equal(slotApi.matchesUnitName('天手讓葉(瑪秋)', ' 瑪秋 '), true);
+    assert.equal(slotApi.matchesUnitName('Rx-78', 'rx'), true);
+    assert.equal(slotApi.matchesUnitName('信', '某轉蛋'), false);
 });
 
 test('四區分組包含已加入的倉庫、未連接與垃圾桶', () => {
