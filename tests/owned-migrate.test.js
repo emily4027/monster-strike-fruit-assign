@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { planMigration } = require('../owned-migrate.js');
+const { planMigration, applyMigration } = require('../owned-migrate.js');
 const owned = require('../../monster-strike-toolbox/shared/owned.js');
 const pools = require('../../monster-strike-gacha-data/pools.js');
 const notes = require('../../monster-strike-gacha/notes.js');
@@ -131,15 +131,96 @@ test('拒絕格式無效的角色清單與重複的抽卡紀錄識別字', () =>
     assert.throws(() => plan([], [draw(1, ''), draw('1', '')]), /抽卡紀錄識別字重複/);
 });
 
-test('瀏覽器全域匯出可產生搬移計畫', () => {
+test('瀏覽器全域匯出可產生搬移計畫及轉換存檔', () => {
     const browser = { MSOwned: owned, CharacterPools: pools, GachaNotes: notes, GachaOwnedSync: sync };
     vm.runInNewContext(fs.readFileSync(require.resolve('../owned-migrate.js'), 'utf8'), browser);
+    const slots = [slot('羽入', { characters: ['雷姆'] })];
     const result = browser.MSOwnedMigrate.planMigration({
-        slots: [slot('羽入', { characters: ['雷姆'] })], gachaRecords: [draw(1, '')], roster
+        slots, gachaRecords: [draw(1, '')], roster
     });
     assert.equal(result.newUnits[0].unit.cid, 'c001');
+    assert.equal(browser.MSOwnedMigrate.applyMigration({ plan: result, slots }).slots[0].data.schema, 2);
 });
 
+test('轉換使用各清單的完整舊鍵與位置，保留舊欄位且不修改輸入', () => {
+    const data = {
+        characters: ['雷姆', '雷姆(同族)-2', '雷姆（戰型）'],
+        storageCharacters: ['雷姆', '1'],
+        fruitAssignments: { 雷姆: ['速必'], '雷姆(同族)-2': ['同族加擊', '', '熱友'], '雷姆（戰型）': ['戰型加擊'] },
+        fruitObtained: { '雷姆(同族)-2': [true, null, false], 舊角色: [true] },
+        storageAssignments: { 雷姆: ['熱友'], 1: ['速必'], 2: ['戰型加擊'] },
+        gachaImports: [entry(1, '雷姆', link('雷姆'))],
+        gachaAccount: '羽入',
+        fruitCategories: { 其他: ['速必'] },
+        bankAssignments: ['速必'],
+        recordName: '主存檔'
+    };
+    const slots = [{ ...slot('羽入', data), id: 'slot_1' }];
+    const migration = plan(slots, [draw(1, '雷姆')]);
+    const before = structuredClone({ slots, migration });
+    const result = applyMigration({ plan: migration, slots });
+    assert.equal(result.roster, migration.roster);
+    assert.equal(result.slots[0].id, 'slot_1');
+    const [mapping] = migration.applyToSlot;
+    const [first, second, third] = mapping.characters;
+    const [stored, numeric] = mapping.storageCharacters;
+    const { schema, ownedAccountId, units, storageUnits, unitFruits, unitObtained, storageUnitFruits, ...legacy } = result.slots[0].data;
+    assert.equal(schema, 2);
+    assert.equal(ownedAccountId, mapping.accountId);
+    assert.deepEqual(units, [first, second, third]);
+    assert.deepEqual(storageUnits, [stored, numeric]);
+    assert.deepEqual(unitFruits, { [first]: ['速必'], [second]: ['同族加擊', '', '熱友'], [third]: ['戰型加擊'] });
+    assert.deepEqual(unitObtained, { [second]: [true, null, false] });
+    assert.deepEqual(storageUnitFruits, { [stored]: ['熱友'], [numeric]: ['速必'] });
+    assert.deepEqual(legacy, before.slots[0].data);
+    assert.deepEqual(result.report.slots[0].converted, { unitFruits: 3, unitObtained: 1, storageUnitFruits: 2 });
+    assert.deepEqual(result.report.orphans, [
+        { slotIndex: 0, slotName: '羽入', field: 'fruitObtained', key: '舊角色', value: [true] },
+        { slotIndex: 0, slotName: '羽入', field: 'storageAssignments', key: '2', value: ['戰型加擊'] }
+    ]);
+    unitFruits[second][0] = '速必';
+    units.pop();
+    assert.deepEqual({ slots, migration }, before);
+});
+
+test('2.0 存檔可重跑，原樣回傳並跳過舊位置比對', () => {
+    const slots = [slot('羽入', { characters: ['雷姆'] })];
+    const migration = plan(slots, [draw(1, '')]);
+    const first = applyMigration({ plan: migration, slots });
+    const migrated = first.slots[0];
+    const current = { ...migrated, data: { ...migrated.data, characters: ['舊欄位已不同'] } };
+    const second = applyMigration({ plan: migration, slots: [current] });
+    assert.equal(second.slots[0], current);
+    assert.equal(second.report.slots[0].status, 'unchanged');
+    assert.deepEqual(second.report.slots[0].converted, { unitFruits: 0, unitObtained: 0, storageUnitFruits: 0 });
+    assert.deepEqual(second.report.orphans, []);
+});
+
+test('重複舊名的角色位置都有 ID，無法判定歸屬的果實鍵列為孤立', () => {
+    const slots = [slot('羽入', { characters: ['雷姆', '雷姆'], fruitAssignments: { 雷姆: ['速必'] } })];
+    const migration = plan(slots, [draw(1, '')]);
+    const result = applyMigration({ plan: migration, slots });
+    assert.equal(new Set(result.slots[0].data.units).size, 2);
+    assert.deepEqual(result.slots[0].data.unitFruits, {});
+    assert.deepEqual(result.report.orphans, [
+        { slotIndex: 0, slotName: '羽入', field: 'fruitAssignments', key: '雷姆', value: ['速必'] }
+    ]);
+});
+
+test('待決存檔保留舊版，拒絕已換過角色位置的計畫', () => {
+    const slots = [slot('未知', { characters: ['雷姆'], fruitAssignments: { 雷姆: ['速必'] } }),
+        slot('羽入', { characters: ['雷姆', '御坂美琴'] })];
+    const migration = plan(slots, [draw(1, '')]);
+    const result = applyMigration({ plan: migration, slots });
+    assert.equal(result.slots[0], slots[0]);
+    assert.equal(result.report.slots[0].status, 'pending');
+    assert.deepEqual(result.report.orphans, [
+        { slotIndex: 0, slotName: '未知', field: 'fruitAssignments', key: '雷姆', value: ['速必'] }
+    ]);
+    assert.equal(result.slots[1].data.schema, 2);
+    assert.throws(() => applyMigration({ plan: migration, slots: [slots[0],
+        slot('羽入', { characters: ['御坂美琴', '雷姆'] })] }), /搬移計畫與存檔不符/);
+});
 
 const count = (rows) => rows.reduce((sum, row) => sum + row.count, 0);
 const bare = (characters, extra = {}) => [slot('羽入', { characters, ...extra })];

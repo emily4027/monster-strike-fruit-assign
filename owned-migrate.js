@@ -1,4 +1,4 @@
-// 搬移預覽。瀏覽器：MSOwnedMigrate；Node：require('./owned-migrate.js')。
+// 搬移計畫與存檔轉換。瀏覽器：MSOwnedMigrate；Node：require('./owned-migrate.js')。
 // 未連抽卡的 unit.mig 記錄 [存檔識別、原字串、該字串出現次序]，供重跑查找。
 // roster 為 characters.json 格式，可附 nameFixes（shared/characters 文件）。now 由呼叫端提供。
 // 瀏覽器呼叫前須載入 MSOwned、CharacterPools、GachaNotes 和 GachaOwnedSync。
@@ -300,7 +300,65 @@
         return { slots: plans, newAccounts, newUnits, updatedUnits, roster: nextRoster, applyToSlot, anomalies, decisions, pendingGacha, pairings };
     }
 
-    if (isNode) module.exports = { planMigration };
-    else root.MSOwnedMigrate = { planMigration };
+    function applyMigration({ plan, slots }) {
+        const report = { slots: [], orphans: [] };
+        const migratedSlots = slots.map((slot, slotIndex) => {
+            const { name: slotName, data } = slot;
+            const converted = { unitFruits: 0, unitObtained: 0, storageUnitFruits: 0 };
+            const summary = { slotIndex, slotName, status: 'unchanged', converted };
+            report.slots.push(summary);
+            if (data.schema === 2) return slot;
+
+            const mapping = plan.applyToSlot[slotIndex];
+            const planned = plan.slots[slotIndex];
+            const mismatch = () => new Error('搬移計畫與存檔不符：第 ' + (slotIndex + 1) + ' 個「' + slotName + '」');
+            if (mapping?.slotIndex !== slotIndex || mapping.slotName !== slotName || planned?.slotName !== slotName) throw mismatch();
+            const { accountId, characters: units, storageCharacters: storageUnits } = mapping;
+            const byList = {};
+            for (const [list, field] of Object.entries(fields)) {
+                const originals = data[field] ?? [];
+                const ids = mapping[field];
+                const rows = planned.positions.filter((row) => row.list === list);
+                if (!Array.isArray(originals) || rows.length !== originals.length || ids.length !== rows.length
+                    || rows.some(({ position, original, unitId }, i) => position !== i || original !== originals[i]
+                        || unitId !== ids[i])) throw mismatch();
+                const byOriginal = new Map();
+                for (const { original, unitId } of rows) group(byOriginal, original, unitId);
+                byList[list] = byOriginal;
+            }
+
+            // 待決帳號或缺少角色對應的存檔維持舊版，避免寫出不完整的 2.0 存檔。
+            const ids = [...units, ...storageUnits];
+            const ready = accountId && ids.every((id) => typeof id === 'string' && id)
+                && new Set(ids).size === ids.length;
+            const next = { ...data, schema: 2, ownedAccountId: accountId, units: units.slice(), storageUnits: storageUnits.slice() };
+            for (const [field, target, list] of [
+                ['fruitAssignments', 'unitFruits', 'main'],
+                ['fruitObtained', 'unitObtained', 'main'],
+                ['storageAssignments', 'storageUnitFruits', 'storage']
+            ]) {
+                const old = data[field] ?? {};
+                if (typeof old !== 'object' || Array.isArray(old)) throw new Error('果實欄位格式無效：' + slotName + ' ' + field);
+                const entries = [];
+                for (const [oldKey, value] of Object.entries(old)) {
+                    // 完整原字串只在各自清單內比對。重複鍵無法判定屬於哪一隻。
+                    const matches = byList[list].get(oldKey);
+                    if (matches?.length !== 1 || !matches[0]) {
+                        report.orphans.push({ slotIndex, slotName, field, key: oldKey, value });
+                    } else if (ready) {
+                        entries.push([matches[0], Array.isArray(value) ? value.slice() : value]);
+                    }
+                }
+                next[target] = Object.fromEntries(entries);
+                converted[target] = entries.length;
+            }
+            summary.status = ready ? 'migrated' : 'pending';
+            return ready ? { ...slot, data: next } : slot;
+        });
+        return { roster: plan.roster, slots: migratedSlots, report };
+    }
+
+    if (isNode) module.exports = { planMigration, applyMigration };
+    else root.MSOwnedMigrate = { planMigration, applyMigration };
 })(this);
 

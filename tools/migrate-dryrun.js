@@ -1,9 +1,9 @@
-// 用唯讀備份產生搬移計畫及報告。
+// 用唯讀備份產生搬移計畫、轉換後的存檔及報告。
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { planMigration } = require('../owned-migrate.js');
+const { planMigration, applyMigration } = require('../owned-migrate.js');
 const { emptyRoster } = require('../../monster-strike-toolbox/shared/owned.js');
 const roster = require('../../monster-strike-gacha-data/characters.json');
 const nameFixes = require('../../monster-strike-gacha-data/backup/firestore/characters.json');
@@ -124,6 +124,60 @@ function buildReport(plan, records, exportedAt) {
     return lines.join('\n') + '\n';
 }
 
+function countFruits(main = [], storage = [], assigned = {}, obtained = {}, stored = {}, bank = []) {
+    const filled = (value) => Array.isArray(value) ? value.filter(Boolean).length : 0;
+    let assignedCount = 0;
+    let obtainedCount = 0;
+    for (const id of main) {
+        if (!Array.isArray(assigned[id])) continue;
+        assigned[id].forEach((fruit, index) => {
+            if (!fruit) return;
+            assignedCount++;
+            if (obtained[id]?.[index]) obtainedCount++;
+        });
+    }
+    return [assignedCount, obtainedCount, storage.reduce((sum, id) => sum + filled(stored[id]), 0), filled(bank)];
+}
+
+function buildConversionReport(originalSlots, migration) {
+    const { roster, slots, report } = migration;
+    const unitIds = new Set(Object.values(roster.units).flatMap((list) => list.map(({ id }) => id)));
+    const pass = (ok) => ok ? '通過' : '未通過';
+    const lines = ['', '## 存檔轉換', '',
+        '| 存檔 | 狀態 | unitFruits | unitObtained | storageUnitFruits | Orphans | ID 均在持有清單 | 舊位置均有 ID | 果實數量相同 |',
+        '| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |'];
+    const totals = [];
+    const statusLabels = { migrated: '已轉換', unchanged: '原為 2.0', pending: '待決，維持舊版' };
+    for (const { slotIndex, slotName, status, converted } of report.slots) {
+        const { data: old } = originalSlots[slotIndex];
+        const { data: next } = slots[slotIndex];
+        const { units = [], storageUnits = [], unitFruits = {}, unitObtained = {}, storageUnitFruits = {} } = next;
+        const idsInRoster = [...units, ...storageUnits, ...Object.keys(unitFruits), ...Object.keys(unitObtained),
+            ...Object.keys(storageUnitFruits)].every((id) => unitIds.has(id));
+        const coversPositions = (names = [], ids) => names.length === ids.length
+            && names.every((_, index) => typeof ids[index] === 'string' && ids[index] !== '');
+        const hasAllPositions = coversPositions(old.characters, units) && coversPositions(old.storageCharacters, storageUnits);
+        // 沿用 1.x 的統計口徑，只計現役角色。已獲得只計同一格有分配的項目。
+        const before = countFruits(old.characters, old.storageCharacters, old.fruitAssignments,
+            old.fruitObtained, old.storageAssignments, old.bankAssignments);
+        const after = countFruits(units, storageUnits, unitFruits, unitObtained, storageUnitFruits, next.bankAssignments);
+        const sameCount = before.every((count, index) => count === after[index]);
+        const orphans = report.orphans.filter((row) => row.slotIndex === slotIndex).length;
+        lines.push('| ' + [cell(slotName), statusLabels[status], converted.unitFruits, converted.unitObtained,
+            converted.storageUnitFruits, orphans, idsInRoster, hasAllPositions, sameCount]
+            .map((value) => typeof value === 'boolean' ? status === 'pending' ? '待決' : pass(value) : value).join(' | ') + ' |');
+        totals.push('- 「' + cell(slotName) + '」' + before.map((count, i) => count + ' → ' + after[i]).join('、'));
+    }
+    lines.push('', '果實計數依序為主列表已分配、主列表已獲得、倉庫與鳥籠。僅計有效角色清單中的果實格，孤立鍵的值保留在舊欄位。', '',
+        ...totals, '', '### 孤立鍵明細', '');
+    if (!report.orphans.length) lines.push('無。');
+    for (const { slotName, slotIndex, field, key, value } of report.orphans) {
+        lines.push('- 第 ' + (slotIndex + 1) + ' 個存檔「' + cell(slotName) + '」'
+            + field + ' 的鍵 ' + cell(JSON.stringify(key)) + '，值 ' + cell(JSON.stringify(value)));
+    }
+    return lines.join('\n') + '\n';
+}
+
 function main([fruitPath, gachaPath, outputDir = process.cwd()]) {
     if (!fruitPath || !gachaPath) throw new Error('用法：node tools/migrate-dryrun.js <果實全部存檔.json> <抽卡紀錄.json> [輸出資料夾]');
     const fruit = readJson(fruitPath);
@@ -133,9 +187,11 @@ function main([fruitPath, gachaPath, outputDir = process.cwd()]) {
     }
     const plan = planMigration({ slots: fruit.slots, gachaRecords: records, existingRoster: emptyRoster(),
         roster: { ...roster, nameFixes }, now: Date.parse(fruit.exportedAt) || 0 });
+    const migration = applyMigration({ plan, slots: fruit.slots });
     const outputs = [
         ['migration-plan.json', JSON.stringify(plan, null, 2) + '\n'],
-        ['migration-report.md', buildReport(plan, records, fruit.exportedAt)]
+        ['migrated-slots.json', JSON.stringify({ ...fruit, slots: migration.slots }, null, 2) + '\n'],
+        ['migration-report.md', buildReport(plan, records, fruit.exportedAt) + buildConversionReport(fruit.slots, migration)]
     ];
     fs.mkdirSync(outputDir, { recursive: true });
     const output = fs.realpathSync(outputDir);
