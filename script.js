@@ -4796,12 +4796,15 @@ document.addEventListener('DOMContentLoaded', () => {
             mainButton.textContent = `加入主力（${selected.size}）`;
             storageButton.textContent = `加入倉庫（${selected.size}）`;
         };
-        const renderRow = ({ id }) => {
+        const renderRow = (unit) => {
+            const { id } = unit;
             const disabled = searchable.has(id);
             const status = disabled ? '已在這個存檔' : added.has(id) ? '已在此存檔，只會還原' : '';
+            const query = search.value.trim();
+            const match = query && ownedSlot.joinMatchName(unit, query, nameText, nameDisplay?.characterNames);
             return `<label class="gi-row${disabled ? ' owned-join-disabled' : ''}">
                 <input type="checkbox" value="${escapeHtml(id)}"${disabled ? ' disabled' : ''}${selected.has(id) ? ' checked' : ''}>
-                <span>${escapeHtml(labels.get(id))}${status ? ` <small>${status}</small>` : ''}</span>
+                <span>${escapeHtml(labels.get(id))}${status ? ` <small>${status}</small>` : ''}${match ? `<small class="owned-join-match">符合：${escapeHtml(match)}</small>` : ''}</span>
             </label>`;
         };
         const render = () => {

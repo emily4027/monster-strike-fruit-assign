@@ -513,6 +513,7 @@ tr.row-completed td:first-child {
 #ownedJoinList .gi-row small,
 #ownedJoinList .owned-join-disabled { color: var(--ms-text-muted); }
 #ownedJoinList .owned-join-disabled { cursor: default; }
+#ownedJoinList .owned-join-match { display: block; font-size: 12px; }
 .owned-join-footer { flex-shrink: 0; border-top: 1px solid var(--ms-border); margin-top: 8px; }
 .owned-join-selection { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .owned-join-selection label { display: flex; align-items: center; min-height: 44px; cursor: pointer; }

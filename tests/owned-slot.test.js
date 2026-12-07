@@ -135,6 +135,17 @@ test('加入角色搜尋比對原名、顯示名稱及形態別名，忽略大�
     assert.equal(matches('某轉蛋'), false);
 });
 
+test('加入角色搜尋回傳命中名稱：本名或顯示名稱命中為空字串，形態名命中回傳該名稱', () => {
+    const character = unit('u_one', { name: '羌瘣' });
+    const namesOf = () => ['羌瘣', null, '飛信隊副隊長 羌瘣'];
+    const matchName = (query, display = () => '羌瘣') => slotApi.joinMatchName(character, query, display, namesOf);
+    assert.equal(matchName('羌'), '');
+    assert.equal(matchName(' 信 '), '飛信隊副隊長 羌瘣');
+    assert.equal(matchName('副隊長', () => '飛信隊副隊長 羌瘣'), '');
+    assert.equal(matchName('桐人'), null);
+    assert.equal(slotApi.joinMatchName(character, '信', () => '羌瘣'), null);
+});
+
 test('待加入合併有來源與無來源角色，已加入及垃圾桶各自分組', () => {
     const data = { ...slotApi.empty('a_one'), units: ['u_main'], storageUnits: ['u_stored', 'u_trashed'] };
     const units = [unit('u_main'), unit('u_stored', { from }), unit('u_available', { from }),

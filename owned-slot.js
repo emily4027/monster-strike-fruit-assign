@@ -233,9 +233,16 @@
         return months;
     }
 
+    // 回傳命中的名稱：本名或顯示名稱命中回傳 ''，靠形態名／別名命中回傳那個名稱，沒命中回傳 null
+    function joinMatchName(unit, query, displayName, namesOf) {
+        const term = query.trim().toLowerCase();
+        const hit = (text) => typeof text === 'string' && text.toLowerCase().includes(term);
+        if (hit(unit.name) || hit(displayName(unit.name))) return '';
+        return (namesOf?.(unit.name) || []).find(hit) ?? null;
+    }
+
     function matchesJoinUnit(unit, query, displayName, namesOf) {
-        return matchesUnitName(unit.name, query, namesOf)
-            || matchesUnitName(displayName(unit.name), query);
+        return joinMatchName(unit, query, displayName, namesOf) !== null;
     }
 
     function matchesUnitName(name, query, namesOf) {
@@ -298,7 +305,7 @@
 
     const api = { fields, legacyFields, isOwned, empty, validate, pack, view, activeAccount, hasBinding, availableAccounts,
         resolveBinding, withSnapshot, readSnapshot, restoreSnapshot, trashUnboundAccount, reloadLocalSlot,
-        unitLabel, numberUnits, joinUnitLabels, joinRecordTitle, joinMonths, matchesJoinUnit, matchesUnitName,
+        unitLabel, numberUnits, joinUnitLabels, joinRecordTitle, joinMonths, joinMatchName, matchesJoinUnit, matchesUnitName,
         groupUnits, addUnits, removeUnit, runMigration };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.FruitOwnedSlot = api;
