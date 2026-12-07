@@ -4686,10 +4686,17 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function sameOwnedSource(unit, name, renameName) {
+        return unit.from && renameName(unit.from.name) === renameName(name);
+    }
+
     function editOwnedUnit(data, accountId, unit, { name, cid, tags, syncDraw, renameName, now }) {
         const latest = data.units[accountId]?.find((item) => item.id === unit.id);
         if (!latest || !sameContent(latest, unit, ['name', 'tags', 'from'])) {
             throw new Error('角色名稱、註記或抽卡來源已在其他工具變更，請重新操作。');
+        }
+        if (name !== latest.name && sameOwnedSource(latest, name, renameName)) {
+            return O.renameUnit(data, accountId, unit.id, { name, cid, now });
         }
         const next = O.setUnitTags(data, accountId, unit.id, tags, now);
         if (name === latest.name) return next;
@@ -4716,20 +4723,28 @@ document.addEventListener('DOMContentLoaded', () => {
         const context = editContext();
         const name = await customInput(`請輸入「${characterLabel(id)}」的名稱：`, unit.name);
         if (!name || !stillEditing(context)) return;
-        const tagsInput = await customInput('請輸入角色註記，以頓號分隔。留空可清除註記。', unit.tags.join('、'));
-        if (tagsInput === null || !stillEditing(context)) return;
-        const tags = tagsInput === unit.tags.join('、') ? unit.tags : tagsInput.split('、');
-        const cid = name === unit.name ? unit.cid : lookupOwnedCid(name);
-        let syncDraw = false;
-        if (unit.from && name !== unit.name) {
-            const confirm = customConfirm('同時修改抽卡統計紀錄？按取消則只修改持有角色。', '同步修改抽卡統計紀錄');
-            $('confirmOkBtn').focus();
-            syncDraw = await confirm;
-            if (!stillEditing(context)) return;
-        }
-        const fixes = syncDraw ? await loadCharacterRenames() : null;
+        const linkedRename = unit.from && name !== unit.name;
+        const fixes = linkedRename && name !== unit.from.name ? await loadCharacterRenames() : null;
         if (!stillEditing(context)) return;
         const renameName = (value) => window.CharacterPools?.fixCharacterName?.(fixes, value) ?? value;
+        const sameSource = linkedRename && sameOwnedSource(unit, name, renameName);
+        let tags = unit.tags;
+        if (!sameSource) {
+            const tagsInput = await customInput('請輸入角色註記，以頓號分隔。留空可清除註記。', unit.tags.join('、'));
+            if (tagsInput === null || !stillEditing(context)) return;
+            if (tagsInput !== unit.tags.join('、')) tags = tagsInput.split('、');
+        }
+        const cid = name === unit.name ? unit.cid : lookupOwnedCid(name);
+        let syncDraw = false;
+        if (linkedRename && !sameSource) {
+            const choice = await customChoice('要如何處理這隻角色的抽卡紀錄？', '修改持有角色名稱', [
+                { value: 'sync', label: '同步修改抽卡紀錄（建議）', cls: 'btn-green' },
+                { value: 'owned', label: '只改持有角色（抽卡紀錄不變，之後兩邊名稱可能對不上）' },
+                { value: 'cancel', label: '取消，不改名', cls: 'btn-gray' }
+            ]);
+            if (choice === null || choice === 'cancel' || !stillEditing(context)) return;
+            syncDraw = choice === 'sync';
+        }
         const rewriteDraw = syncDraw ? (records) => renameDrawRecord(records, unit.from, name, renameName) : undefined;
         await updateOwned((data, accountId, now) => editOwnedUnit(data, accountId, unit,
             { name, cid, tags, syncDraw, renameName, now }), undefined, rewriteDraw);
