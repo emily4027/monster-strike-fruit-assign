@@ -4739,7 +4739,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (linkedRename && !sameSource) {
             const choice = await customChoice('要如何處理這隻角色的抽卡紀錄？', '修改持有角色名稱', [
                 { value: 'sync', label: '同步修改抽卡紀錄（建議）', cls: 'btn-green' },
-                { value: 'owned', label: '只改持有角色（抽卡紀錄不變，之後兩邊名稱可能對不上）' },
+                { value: 'owned', label: '只改持有角色（抽卡紀錄不變，之後兩邊名稱可能對不上）', cls: 'btn-gray' },
                 { value: 'cancel', label: '取消，不改名', cls: 'btn-gray' }
             ]);
             if (choice === null || choice === 'cancel' || !stillEditing(context)) return;
